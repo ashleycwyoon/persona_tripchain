@@ -49,8 +49,15 @@ def main() -> None:
     parser.add_argument("--teacher-prefix", type=Path, default=OUTPUT_ROOT / "teacher_ctx" / "teacher_ctx")
     parser.add_argument("--shards", type=int, default=2)
     parser.add_argument("--out", type=Path, default=DATA_ROOT / "processed_v2ctxt")
+    parser.add_argument(
+        "--changed-ids",
+        type=Path,
+        help="people whose ground truth differs from processed_v2 (scripts/build_v3.py); "
+        "their user messages are not compared with processed_v2ctx/sft",
+    )
     args = parser.parse_args()
     build = args.v2_dir / "sft_build"
+    changed = set(args.changed_ids.read_text().split()) if args.changed_ids else set()
 
     split, truth, ctx = {}, {}, {}
     for name in ("train", "validation"):
@@ -117,7 +124,11 @@ def main() -> None:
             reference = {
                 str(r["person_id"]): inputs(r) for r in read_rows(args.ctx_dir / "sft" / name / f"{part}.jsonl")
             }
-            mismatched = [r["person_id"] for r in rows if reference.get(str(r["person_id"])) != inputs(r)]
+            mismatched = [
+                r["person_id"]
+                for r in rows
+                if str(r["person_id"]) not in changed and reference.get(str(r["person_id"])) != inputs(r)
+            ]
             if mismatched or len(rows) != len(reference):
                 raise SystemExit(
                     f"{name}/{part}: {len(mismatched)} user messages differ from v2ctx "

@@ -12,11 +12,10 @@ scripts/build_trip_mode_data.py):
    the next day are removed together with the trip into them, and the stay
    before them ends at 1440. Times before 03:00 on the survey day clip to 0.
    Only timelines whose times run backwards are invalid (and excluded).
-2. Short round trips. A stop X with dwell <= --merge-max-dwell minutes whose
-   previous and next activities have the same type and administrative dong
-   (A -> X -> A) is folded into one A stay, for every activity type. The A
-   stay runs from the first A start to the second A end, so the two trips and
-   the stop are absorbed into its dwell. Applied repeatedly.
+2. Short round trips are kept as surveyed by default. With --merge-max-dwell M,
+   a stop X with dwell <= M minutes whose previous and next activities have the
+   same type and administrative dong (A -> X -> A) is folded into one A stay,
+   for every activity type (the processed_v2 data used M = 10).
 3. Split. train / validation / test = 70 / 10 / 20. Teacher pseudo-labels
    exist only for the v1 train people, so train and validation are drawn from
    them; test = v1 test + people newly valid under (1) + a random draw from
@@ -202,7 +201,7 @@ def same_truth(new: dict, old: dict | None) -> bool:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--out-dir", type=Path, default=DATA_ROOT / "processed_v2")
-    parser.add_argument("--merge-max-dwell", type=float, default=10.0)
+    parser.add_argument("--merge-max-dwell", type=float, default=None)
     parser.add_argument("--fractions", default="0.7,0.1,0.2")
     parser.add_argument("--seed", type=int, default=20261114)
     args = parser.parse_args()
@@ -253,7 +252,7 @@ def main() -> None:
             stats["invalid_unordered"] += 1
             continue
         stats["clipped_people"] += day["clipped"]
-        merges = merge_round_trips(day, args.merge_max_dwell)
+        merges = 0 if args.merge_max_dwell is None else merge_round_trips(day, args.merge_max_dwell)
         stats["merges"] += merges
         stats["merged_people"] += merges > 0
         stats["home_only_after_merge"] += merges > 0 and len(day["activities"]) == 1
@@ -297,7 +296,9 @@ def main() -> None:
     manifest = {
         "rules": {
             "day": "unwrapped KTDB clock clipped to [0, 1440] from 03:00",
-            "merge": f"A -> X(dwell <= {args.merge_max_dwell:g}) -> A, same type and dong, all types",
+            "merge": "none"
+            if args.merge_max_dwell is None
+            else f"A -> X(dwell <= {args.merge_max_dwell:g}) -> A, same type and dong, all types",
             "split": f"{args.fractions}; train/validation from v1 train; test = v1 test + new + draw",
             "seed": args.seed,
         },

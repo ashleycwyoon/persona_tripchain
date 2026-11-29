@@ -51,6 +51,12 @@ class GraphHopperClient:
         self.bike_speedup = float(config.get("bike_walk_speedup", 3.0))
         if self.bike_speedup <= 0:
             raise ValueError("bike_walk_speedup must be positive")
+        # Routing mode -> {intercept_min, slope}: travel time = intercept + slope x routed time,
+        # fitted to the KTDB survey by scripts/calibrate_travel_time.py. Absent: routed times.
+        self.calibration = {
+            mode: (float(params["intercept_min"]), float(params["slope"]))
+            for mode, params in (config.get("travel_time_calibration") or {}).items()
+        }
         self.max_cache_entries = max(0, int(config.get("max_cache_entries", 20_000)))
         self.request_attempts = max(1, int(config.get("request_attempts", 4)))
         self.cache: OrderedDict[tuple[Any, ...], list[dict[str, Any]]] = OrderedDict()
@@ -99,6 +105,17 @@ class GraphHopperClient:
         local += timedelta(hours=3, minutes=max(0.0, min(1439.0, float(minute))))
         return local.isoformat(timespec="seconds") + self.timezone_offset
 
+    def _timed(self, mode: str, routed_min: float) -> dict[str, Any]:
+        """Travel-time fields of a route: the calibrated time and the routed one it came from."""
+        if mode not in self.calibration:
+            return {"travel_time_min": routed_min, "routed_travel_time_min": routed_min}
+        intercept, slope = self.calibration[mode]
+        return {
+            "travel_time_min": max(1.0, intercept + slope * routed_min),
+            "routed_travel_time_min": routed_min,
+            "travel_time_calibration": f"{intercept:g}+{slope:g}x",
+        }
+
     def routes(
         self,
         origin: dict[str, Any],
@@ -126,10 +143,12 @@ class GraphHopperClient:
                         "route_id": "SYNTH_BIKE_" + str(route["route_id"]),
                         "mode": "bike",
                         "routing_profile": "bike_proxy_walk",
-                        "travel_time_min": float(route["travel_time_min"]) / self.bike_speedup,
                         "travel_time_source": f"walk_divided_by_{self.bike_speedup:g}",
+                        **self._timed("bike", float(route["routed_travel_time_min"]) / self.bike_speedup),
                     }
                 )
+                if route["route_id"] == "SAME_POI":
+                    value["travel_time_min"] = 0.0
                 result.append(value)
             self._cache_put(key, result)
             return [dict(item) for item in result]
@@ -141,6 +160,7 @@ class GraphHopperClient:
                     "mode": mode,
                     "routing_profile": mode,
                     "travel_time_min": 0.0,
+                    "routed_travel_time_min": 0.0,
                     "distance_km": 0.0,
                     "transfer_count": 0,
                     "travel_time_source": "same_poi",
@@ -210,7 +230,7 @@ class GraphHopperClient:
                     "route_id": "GH_" + hashlib.sha1(signature.encode()).hexdigest()[:16],
                     "mode": mode,
                     "routing_profile": mode,
-                    "travel_time_min": float(path.get("time", 0.0) or 0.0) / 60000.0,
+                    **self._timed(mode, float(path.get("time", 0.0) or 0.0) / 60000.0),
                     "distance_km": float(path.get("distance", 0.0) or 0.0) / 1000.0,
                     "transfer_count": max(0, int(path.get("transfers", 0) or 0)),
                     "transit_route_ids": route_ids,

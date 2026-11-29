@@ -1228,3 +1228,26 @@ def test_teacher_label_must_agree_with_household_size():
     assert check({"household": {"members": 1}}, ["Living alone in a villa."]) is None
     assert check({"household": {"members": 3}}, ["He works alone and commutes by subway."]) is None
     assert check({}, ["Living alone in a villa."]) is None
+
+
+def test_meteor_scores_reordered_activities_between_no_match_and_identity():
+    from tripchain.rewards import meteor_reward
+
+    truth = ["home", "leisure", "work", "home"]
+    assert meteor_reward(["home", "work", "leisure", "home"], truth) == pytest.approx(0.5)
+    assert meteor_reward(truth, truth) == pytest.approx(1 - 0.5 / 4**3)
+    assert meteor_reward(["shop"], truth) == 0.0
+    # Recall counts nine times precision: an extra activity costs less than a missing one.
+    assert meteor_reward(["home", "work", "shop", "home"], ["home", "work", "home"]) > meteor_reward(
+        ["home", "work", "home"], ["home", "work", "shop", "home"]
+    )
+
+
+def test_first_departure_reward_compares_the_end_of_the_first_stay():
+    from tripchain.rewards import first_departure_reward
+
+    day = lambda dwell: [{"start_time_min": 0, "dwell_time_min": dwell}, {"dwell_time_min": 60}]
+    assert first_departure_reward(day(300), day(300), 60) == 1.0
+    assert first_departure_reward(day(240), day(300), 60) == pytest.approx(math.exp(-1))
+    assert first_departure_reward(day(300)[:1], day(300)[:1], 60) == 1.0
+    assert first_departure_reward(day(300)[:1], day(300), 60) == 0.0

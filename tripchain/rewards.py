@@ -52,6 +52,82 @@ def activity_reward(predicted: list[str], target: list[str]) -> float:
     return 2.0 * len(lcs_pairs(predicted, target)) / (len(predicted) + len(target))
 
 
+def meteor_reward(predicted: list[str], target: list[str]) -> float:
+    """METEOR (Banerjee & Lavie 2005) of the predicted against the observed activity sequence.
+
+    Activities are matched one to one by type regardless of order (the matching with the
+    fewest chunks, which for single-type tokens is the one keeping the longest ordered
+    runs). F-mean = 10PR / (R + 9P) is reduced by 0.5 x (chunks / matches)^3, where a chunk
+    is a run of matches adjacent and in the same order in both sequences.
+    """
+    if not predicted or not target:
+        return 0.0
+    chunks, matches = _fewest_chunks(predicted, target)
+    if not matches:
+        return 0.0
+    precision, recall = matches / len(predicted), matches / len(target)
+    f_mean = 10.0 * precision * recall / (recall + 9.0 * precision)
+    return f_mean * (1.0 - 0.5 * (chunks / matches) ** 3)
+
+
+def _fewest_chunks(predicted: list[str], target: list[str]) -> tuple[int, int]:
+    """(chunks, matches) of the maximum one-to-one type matching with the fewest chunks."""
+    positions: dict[str, list[int]] = {}
+    for index, kind in enumerate(target):
+        positions.setdefault(kind, []).append(index)
+    need: dict[str, int] = {}
+    for kind in predicted:
+        if kind in positions and need.get(kind, 0) < len(positions[kind]):
+            need[kind] = need.get(kind, 0) + 1
+    matches = sum(need.values())
+    best = [matches + 1]
+
+    def search(index: int, used: frozenset, left: tuple, previous: int, chunks: int) -> None:
+        if chunks >= best[0]:
+            return
+        if index == len(predicted):
+            if not any(left):
+                best[0] = chunks
+            return
+        kind = predicted[index]
+        slot = kinds.index(kind) if kind in kinds else -1
+        if slot >= 0 and left[slot]:
+            remaining = left[:slot] + (left[slot] - 1,) + left[slot + 1 :]
+            for position in positions[kind]:
+                if position not in used:
+                    search(index + 1, used | {position}, remaining, position, chunks + (position != previous + 1))
+        # Leave this activity unmatched (always, when its type has no match left to give).
+        later = sum(1 for other in predicted[index + 1 :] if other == kind)
+        if slot < 0 or later >= left[slot]:
+            search(index + 1, used, left, -2, chunks)
+
+    kinds = sorted(need)
+    search(0, frozenset(), tuple(need[kind] for kind in kinds), -2, 0)
+    return best[0], matches
+
+
+ACTIVITY_METRICS = {"lcs_f1": activity_reward, "meteor": meteor_reward}
+
+
+def first_departure_reward(
+    predicted: list[dict[str, Any]], target: list[dict[str, Any]], tolerance_min: float
+) -> float:
+    """exp(-|first departure - this person's GT first departure| / tolerance).
+
+    The first departure is the end of the first stay (Student2's first dwell). 1 when
+    neither day leaves home, 0 when only one of them does.
+    """
+    def departure(items: list[dict[str, Any]]) -> float | None:
+        if len(items) < 2:
+            return None
+        return float(items[0].get("start_time_min", 0) or 0) + float(items[0].get("dwell_time_min", 0) or 0)
+
+    generated, observed = departure(predicted), departure(target)
+    if generated is None or observed is None:
+        return float(generated is None and observed is None)
+    return math.exp(-abs(generated - observed) / max(1.0, tolerance_min))
+
+
 def _share(total: float, matched_count: int, longest: int, matched: bool) -> float:
     """total / matched pairs (matched) or / the longer side (default); 0 when there is nothing to divide by."""
     denominator = matched_count if matched else longest
@@ -276,7 +352,7 @@ def score_rollout(
 ) -> dict[str, Any]:
     """Reward components, their weighted total and the discounted return of each Student.
 
-    Student2's return is its own local reward (location, dwell, mode) plus the
+    Student2's return is its own local reward (location, dwell, mode, first departure) plus the
     discounted realized outcome (feasibility, start time). Student1's return is
     the activity reward plus Student2's local reward one step discounted and the
     realized outcome two steps discounted.
@@ -287,7 +363,10 @@ def score_rollout(
     target_sequence = target.get("activity_sequence") or []
     matched = bool(config["rewards"].get("matched_denominator", False))
     components = {
-        "activity": activity_reward(predicted_sequence, target_sequence),
+        # rewards.activity_metric: lcs_f1 (default) or meteor.
+        "activity": ACTIVITY_METRICS[config["rewards"].get("activity_metric", "lcs_f1")](
+            predicted_sequence, target_sequence
+        ),
         "location": location_reward(predicted_sequence, target_sequence, predicted_spatial, target_spatial, matched),
         "dwell": dwell_reward(
             predicted_sequence,
@@ -324,12 +403,20 @@ def score_rollout(
             float(config["rewards"].get("start_time_tolerance_min", 60.0)),
             matched,
         )
+    # This person's first departure, decided by Student2's first dwell (weights.first_departure).
+    if "first_departure" in weights:
+        components["first_departure"] = first_departure_reward(
+            predicted_spatial,
+            target_spatial,
+            float(config["rewards"].get("first_departure_tolerance_min", 60.0)),
+        )
     total = sum(float(weights[name]) * value for name, value in components.items())
     gamma = float(config["rewards"]["future_discount"])
     student2_local = (
         float(weights["location"]) * components["location"]
         + float(weights["dwell"]) * components["dwell"]
         + float(weights[mode_component]) * components[mode_component]
+        + float(weights.get("first_departure", 0.0)) * components.get("first_departure", 0.0)
     )
     # Realized-schedule outcomes: produced jointly by both Students and the
     # environment, so both reach the Students one and two steps discounted.

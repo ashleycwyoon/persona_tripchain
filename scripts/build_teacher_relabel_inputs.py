@@ -35,7 +35,7 @@ from tripchain.paths import DATA_ROOT, TRIPCHAIN_1015_DATA  # noqa: E402
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--v2-dir", type=Path, default=DATA_ROOT / "processed_v2")
-    parser.add_argument("--merge-max-dwell", type=float, default=10.0)
+    parser.add_argument("--merge-max-dwell", type=float, default=None, help="as given to rebuild_ground_truth_v2.py")
     args = parser.parse_args()
 
     ids = [line.strip() for line in (args.v2_dir / "teacher_relabel_ids.txt").read_text().splitlines() if line.strip()]
@@ -68,11 +68,12 @@ def main() -> None:
     for _, person in people.iterrows():
         pid = person["idx"]
         day = v2.build_day(person, grouped.get(pid, []), registry)
-        v2.merge_round_trips(day, args.merge_max_dwell)
+        if args.merge_max_dwell is not None:
+            v2.merge_round_trips(day, args.merge_max_dwell)
         row = v2.finish(day)
         # Same day as the written v2 ground truth (guards against drift).
         if row["activities"] != truth[pid]["activities"]:
-            raise SystemExit(f"person_id={pid}: rebuilt day differs from processed_v2")
+            raise SystemExit(f"person_id={pid}: rebuilt day differs from {args.v2_dir.name}")
         demo_rows.append(demographics[pid])
         sequence_rows.append({"person_id": pid, "activity_sequence": row["activity_sequence"]})
         spatial_rows.append(
