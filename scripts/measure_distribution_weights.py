@@ -26,6 +26,10 @@ With distribution.trip_distance in the config, its spread and correlations are
 printed as well, and `trip_distance` is set to give it the same spread as the
 first-departure term (weights of the other terms are unchanged by it).
 
+With distribution.work_schedule or distribution.activity_dwell in the config, their
+spreads and their correlations with the other Student2 terms are printed (no weight is
+derived for them), and they count in `individual_share`.
+
 Rollouts are rescored with the --config rewards first (as prepare_policy_updates.py
 --rescore). Prints JSON with the spreads and the weights; copy the weights into
 `rewards.distribution` of the GRPO train config.
@@ -45,6 +49,10 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts"))
 import prepare_policy_updates as ppu  # noqa: E402
 from tripchain.common import load_config, resolve, rows_by_id  # noqa: E402
+
+
+# Student2 terms that are measured without a derived weight.
+EXTRA = ("work_schedule", "activity_dwell")
 
 
 def rms(values: list[float]) -> float:
@@ -82,8 +90,11 @@ def main() -> None:
     has_count = bool(config["rewards"]["distribution"].get("activity_count"))
     configured = {
         name: float(config["rewards"]["distribution"].get(name) or 0.0)
-        for name in ("sequence", "activity_count", "trip_mode", "first_departure", "trip_distance")
+        for name in ("sequence", "activity_count", "trip_mode", "first_departure", "trip_distance", *EXTRA)
     }
+    extra = [name for name in EXTRA if configured[name]]
+    for name in extra:
+        config["rewards"]["distribution"][name] = 1.0
     config["rewards"]["distribution"].update(sequence=1.0, trip_mode=1.0, first_departure=1.0)
     if has_distance:
         config["rewards"]["distribution"]["trip_distance"] = 1.0
@@ -112,6 +123,7 @@ def main() -> None:
         names.append("distribution_trip_distance")
     if has_count:
         names.append("distribution_activity_count")
+    names += [f"distribution_{name}" for name in extra]
     # Cell means over all rollouts, as add_distribution_rewards() centers the terms.
     cell_of = {id(r): ppu.cell_values(r["decision_trace"]["student1"]["input"]["demographics"]) for r in rows}
     cell_of = {key: (v["occupation"], v["age"], v["gender"]) for key, v in cell_of.items()}
@@ -126,6 +138,7 @@ def main() -> None:
     s1_ind, s1_seq, s2_ind, s2_mode, s2_dep, s2_dist = [], [], [], [], [], []
     old_seq, old_mode, old_dep, old_dist = [], [], [], []
     s1_count: list[float] = []
+    s2_extra: dict[str, list[float]] = {name: [] for name in extra}
     for branches in people.values():
         for rs in branches.values():
             if len(rs) < args.min_group_size:
@@ -135,6 +148,8 @@ def main() -> None:
             s2_dep += [c(r, "distribution_first_departure") for r in rs]
             old_mode += ppu.centered([raw(r, "distribution_trip_mode") for r in rs])
             old_dep += ppu.centered([raw(r, "distribution_first_departure") for r in rs])
+            for name in extra:
+                s2_extra[name] += [c(r, f"distribution_{name}") for r in rs]
             if has_distance:
                 s2_dist += [c(r, "distribution_trip_distance") for r in rs]
                 old_dist += ppu.centered([raw(r, "distribution_trip_distance") for r in rs])
@@ -189,6 +204,14 @@ def main() -> None:
         weights["trip_distance"] = (
             weights["first_departure"] * spread["s2_first_departure"] / spread["s2_trip_distance"]
         )
+    others = {"individual": s2_ind, "trip_mode": s2_mode, "first_departure": s2_dep, **s2_extra}
+    if has_distance:
+        others["trip_distance"] = s2_dist
+    for name in extra:
+        spread[f"s2_{name}"] = rms(s2_extra[name])
+        for other, values in others.items():
+            if other != name and f"s2_corr_{other}_{name}" not in spread:
+                spread[f"s2_corr_{name}_{other}"] = corr(s2_extra[name], values)
     result = {
         "people": len(people),
         "rollouts": len(rows),
@@ -206,6 +229,7 @@ def main() -> None:
         s2_parts = [(configured["trip_mode"], s2_mode), (configured["first_departure"], s2_dep)]
         if has_distance:
             s2_parts.append((configured["trip_distance"], s2_dist))
+        s2_parts += [(configured[name], s2_extra[name]) for name in extra]
         s2_total = [
             value + sum(weight * part[index] for weight, part in s2_parts) for index, value in enumerate(s2_ind)
         ]

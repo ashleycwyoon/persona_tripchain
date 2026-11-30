@@ -1251,3 +1251,43 @@ def test_first_departure_reward_compares_the_end_of_the_first_stay():
     assert first_departure_reward(day(240), day(300), 60) == pytest.approx(math.exp(-1))
     assert first_departure_reward(day(300)[:1], day(300)[:1], 60) == 1.0
     assert first_departure_reward(day(300)[:1], day(300), 60) == 0.0
+
+
+def test_work_schedule_bin_uses_the_first_arrival_and_the_total_work_time():
+    from tripchain.distribution_reward import work_schedule_bin
+
+    day = [("home", 0, 300), ("work", 330, 240), ("eat_out", 580, 50), ("work", 640, 200), ("home", 900, 0)]
+    # Arrives at 08:30 (origin 03:00) -> band 2 (8-9); works 7 h 20 min -> band 2 (7-9).
+    assert work_schedule_bin(day, 3) == "2_2"
+    assert work_schedule_bin([("home", 0, 600), ("work", 660, 180), ("home", 900, 0)], 3) == "5_0"
+    assert work_schedule_bin([("home", 0, 600), ("shopping", 660, 60), ("home", 900, 0)], 3) is None
+
+
+def test_work_schedule_reward_favours_the_schedule_the_policy_lacks():
+    from tripchain.distribution_reward import work_schedule_rewards
+
+    demo = {"occupation": "self_employed", "age": 50, "gender": "male"}
+    truth = [(demo, "2_2")] * 6 + [(demo, "5_1")] * 4
+    rollouts = [(demo, "2_2")] * 9 + [(demo, "5_1")] + [None]
+    rewards = work_schedule_rewards(rollouts, truth, prior_strength=1.0, clip=3.0)
+    assert rewards[0] < 0 < rewards[9]
+    assert rewards[10] == 0.0
+
+
+def test_dwell_bins_skip_work_and_the_first_and_last_stay():
+    from tripchain.distribution_reward import dwell_bins
+
+    activities = ["home", "work", "eat_out", "home", "shopping", "home"]
+    assert dwell_bins(activities, [300, 240, 50, 10, 70, 0]) == (["eat_out", "home", "shopping"], ["2", "0", "3"])
+    assert dwell_bins(["home"], [1440]) == ([], [])
+
+
+def test_activity_dwell_reward_compares_within_the_activity_type():
+    from tripchain.distribution_reward import activity_dwell_rewards
+
+    demo = {"occupation": "office_worker", "age": 30, "gender": "female"}
+    truth = [(demo, ["shopping", "leisure"], ["2", "4"])] * 5 + [(demo, ["shopping"], ["3"])] * 5
+    rollouts = [(demo, ["shopping"], ["2"])] * 9 + [(demo, ["shopping"], ["3"])] + [(demo, [], [])]
+    rewards = activity_dwell_rewards(rollouts, truth, prior_strength=1.0, clip=3.0)
+    assert rewards[0] < 0 < rewards[9]
+    assert rewards[10] == 0.0

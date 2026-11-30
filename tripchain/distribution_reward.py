@@ -67,6 +67,19 @@ distance band, in cells of the trip purpose (the activity the trip arrives at):
 -> (purpose) -> everyone. The distance-conditioned mode reward cannot fix the
 overall mode shares when the policy picks too many far locations (v2 Pre-RL test:
 10 km+ trips 19% vs GT 11%, <3 km 22% vs 31%), since subway is then right per band.
+
+Work schedule (work_schedule_rewards, Student2) uses the same reward on the pair
+(clock band of the first arrival at work, band of the day's total work time) of a
+day with work, in the demographic cells of the sequence (occupation first). The
+per-person time rewards score a day against one surveyed day of that person, which
+is best met by the most common schedule; afternoon and short work days were then
+generated half as often as surveyed (v3 validation: first arrival at work at 12 or
+later 6.0% of work days vs GT 13.3%, self-employed 5.4% vs 27.6%).
+
+Activity dwell (activity_dwell_rewards, Student2) uses it on the dwell band of each
+activity other than work and the first and last stay, in cells of the activity type
+x demographics (the levels of the trip distance). It keeps those dwell times on the
+surveyed distribution when the per-person dwell reward is switched off.
 """
 
 from __future__ import annotations
@@ -390,3 +403,69 @@ def build_departure_rewards(
         )
         rewards.append(max(-clip, min(clip, value)))
     return rewards
+
+
+# Clock hours of the first arrival at work and hours of work in the day; a value v falls
+# in band i when EDGES[i-1] <= v < EDGES[i].
+WORK_START_EDGES = (7, 8, 9, 10, 12, 15)
+WORK_LENGTH_EDGES = (4, 7, 9, 11)
+# Minutes of one stay.
+DWELL_EDGES = (15, 30, 60, 120, 240, 480)
+
+
+def band(value: float, edges: tuple) -> int:
+    return sum(value >= edge for edge in edges)
+
+
+def work_schedule_bin(stays: list[tuple[str, float, float]], day_origin_hour: float) -> str | None:
+    """Band pair of a day's work, or None without work.
+
+    stays: (activity type, start, duration) of each activity, in minutes from the day origin."""
+    work = [(start, duration) for activity, start, duration in stays if activity == "work"]
+    if not work:
+        return None
+    start_hour = day_origin_hour + work[0][0] / 60.0
+    hours = sum(duration for _, duration in work) / 60.0
+    return f"{band(start_hour, WORK_START_EDGES)}_{band(hours, WORK_LENGTH_EDGES)}"
+
+
+def dwell_bins(activities: list[str], dwell_minutes: list[float]) -> tuple[list[str], list[str]]:
+    """(activity types, dwell bands) of the stays between the first and the last one, without work."""
+    kept = [
+        (str(activity), str(band(float(minutes), DWELL_EDGES)))
+        for activity, minutes in list(zip(activities, dwell_minutes))[1:-1]
+        if activity != "work"
+    ]
+    return [activity for activity, _ in kept], [value for _, value in kept]
+
+
+def work_schedule_rewards(
+    rollouts: list[tuple[dict[str, Any], str] | None],
+    truth: list[tuple[dict[str, Any], str]],
+    prior_strength: float,
+    clip: float,
+    balanced: bool = False,
+) -> list[float]:
+    """Work-schedule reward per rollout (0 for None: no work, or no realized schedule).
+
+    rollouts / truth: (demographics, work_schedule_bin). Q is counted without the rollout."""
+    vocabulary = {
+        f"{start}_{length}"
+        for start in range(len(WORK_START_EDGES) + 1)
+        for length in range(len(WORK_LENGTH_EDGES) + 1)
+    }
+    p = CellDistribution(truth, vocabulary, prior_strength)
+    policy_items = [item for item in rollouts if item]
+    scale = policy_scale(len(policy_items), len(truth), balanced)
+    q = CellDistribution(policy_items, vocabulary, prior_strength * scale, 0.5 * scale)
+    return [log_ratio(p, q, item[0], item[1], clip, Counter([item[1]])) if item else 0.0 for item in rollouts]
+
+
+def activity_dwell_rewards(
+    rollouts: list[tuple], truth: list[tuple], prior_strength: float, clip: float, balanced: bool = False
+) -> list[float]:
+    """Mean per-activity dwell-band reward in (activity type x demographic) cells.
+
+    rollouts / truth: (demographics, activity types, dwell bands) from dwell_bins. The cells and
+    the leave-one-out are those of the trip distance, with the activity type as the purpose."""
+    return distance_band_rewards(rollouts, truth, prior_strength, clip, balanced)
