@@ -56,7 +56,8 @@ type x demographic cells (priors `work_schedule_prior_strength`,
 `work_start_prior_strength`), and `activity_dwell_includes_work: true` puts the work stays
 into the activity-dwell term. `activity_start` scores the arrival band of every activity
 after the first stay, from the realized schedule, in activity type x demographic cells
-(prior `activity_start_prior_strength`).
+(prior `activity_start_prior_strength`), and `activity_end` the departure band of every
+activity between the first and the last stay (prior `activity_end_prior_strength`).
 
 The distribution terms are not centered within the person (or branch). Each
 sample keeps its own weighted log P/Q, which already compares it with the group
@@ -100,6 +101,7 @@ from tripchain.distribution_reward import (  # noqa: E402
     departure_hour,
     distance_band_rewards,
     dwell_bins,
+    end_bins,
     start_bins,
     work_schedule_bin,
     work_schedule_rewards,
@@ -309,13 +311,11 @@ def add_distribution_rewards(rows: list[dict], config: dict, targets: dict[str, 
     start_rewards = [0.0] * len(rows)
     if start_weight:
         start_rewards = work_term("work_start", work_start_bin, work_start_rewards)
-    arrival_weight = float(settings.get("activity_start", 0.0))
-    arrival_rewards = [0.0] * len(rows)
-    if arrival_weight:
-        arrival_truth = [
+    def clock_term(name: str, to_bins) -> list[float]:
+        clock_truth = [
             (
                 people[person_id].get("demographics", people[person_id]),
-                *start_bins(
+                *to_bins(
                     [
                         (str(a["activity_type"]), float(a["start_time_min"]), float(a["dwell_time_min"]))
                         for a in target.get("activities") or []
@@ -326,18 +326,26 @@ def add_distribution_rewards(rows: list[dict], config: dict, targets: dict[str, 
             for person_id, target in targets.items()
             if person_id in people
         ]
-        generated_arrival = []
+        clock_generated = []
         for row in rows:
             chain = (row["decision_trace"]["environment"].get("final_trip_chain") or {}).get("activities") or []
-            stays = [(str(a["activity_type"]), float(a["start_min"]), 0.0) for a in chain]
-            generated_arrival.append((row["decision_trace"]["student1"]["input"]["demographics"], *start_bins(stays, origin)))
-        arrival_rewards = activity_start_rewards(
-            generated_arrival,
-            arrival_truth,
-            float(settings.get("activity_start_prior_strength", settings.get("prior_strength", 20.0))),
+            stays = [
+                (str(a["activity_type"]), float(a["start_min"]), float(a["end_min"]) - float(a["start_min"]))
+                for a in chain
+            ]
+            clock_generated.append((row["decision_trace"]["student1"]["input"]["demographics"], *to_bins(stays, origin)))
+        return activity_start_rewards(
+            clock_generated,
+            clock_truth,
+            float(settings.get(f"{name}_prior_strength", settings.get("prior_strength", 20.0))),
             float(settings.get("clip", 3.0)),
             balanced,
         )
+
+    arrival_weight = float(settings.get("activity_start", 0.0))
+    arrival_rewards = clock_term("activity_start", start_bins) if arrival_weight else [0.0] * len(rows)
+    end_weight = float(settings.get("activity_end", 0.0))
+    end_rewards = clock_term("activity_end", end_bins) if end_weight else [0.0] * len(rows)
     dwell_weight = float(settings.get("activity_dwell", 0.0))
     dwell_rewards = [0.0] * len(rows)
     with_work = bool(settings.get("activity_dwell_includes_work", False))
@@ -379,8 +387,26 @@ def add_distribution_rewards(rows: list[dict], config: dict, targets: dict[str, 
             float(settings.get("clip", 3.0)),
             balanced,
         )
-    for row, mode_reward, departure_reward, distance_reward, work_reward, start_reward, arrival_reward, dwell_reward in zip(
-        rows, mode_rewards, departure_rewards, distance_rewards, work_rewards, start_rewards, arrival_rewards, dwell_rewards
+    for (
+        row,
+        mode_reward,
+        departure_reward,
+        distance_reward,
+        work_reward,
+        start_reward,
+        arrival_reward,
+        end_reward,
+        dwell_reward,
+    ) in zip(
+        rows,
+        mode_rewards,
+        departure_rewards,
+        distance_rewards,
+        work_rewards,
+        start_rewards,
+        arrival_rewards,
+        end_rewards,
+        dwell_rewards,
     ):
         branch = branch_index[(str(row["person_id"]), branch_key(row))]
         sequence_reward = sequence_rewards[branch]
@@ -404,6 +430,9 @@ def add_distribution_rewards(rows: list[dict], config: dict, targets: dict[str, 
         if arrival_weight:
             row["rewards"]["components"]["distribution_activity_start"] = arrival_reward
             student2_terms.append(arrival_weight * arrival_reward)
+        if end_weight:
+            row["rewards"]["components"]["distribution_activity_end"] = end_reward
+            student2_terms.append(end_weight * end_reward)
         if dwell_weight:
             row["rewards"]["components"]["distribution_activity_dwell"] = dwell_reward
             student2_terms.append(dwell_weight * dwell_reward)
@@ -439,6 +468,7 @@ def add_distribution_rewards(rows: list[dict], config: dict, targets: dict[str, 
         "distribution_work_schedule_mean": sum(work_rewards) / max(1, len(work_rewards)),
         "distribution_work_start_mean": sum(start_rewards) / max(1, len(start_rewards)),
         "distribution_activity_start_mean": sum(arrival_rewards) / max(1, len(arrival_rewards)),
+        "distribution_activity_end_mean": sum(end_rewards) / max(1, len(end_rewards)),
         "distribution_activity_dwell_mean": sum(dwell_rewards) / max(1, len(dwell_rewards)),
     }
 

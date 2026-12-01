@@ -90,7 +90,9 @@ the work stays into the activity-dwell term with bands that split the long stays
 
 Activity start (activity_start_rewards, Student2) scores the clock band of the arrival at
 every activity after the first stay, the return home included, in the cells of the dwell
-term; it takes the place of the work start, which covers work alone.
+term; it takes the place of the work start, which covers work alone. Activity end is the
+same reward on the clock band of the departure from every activity between the first and the
+last stay (end_bins); the departure from the first stay is the first-departure term.
 """
 
 from __future__ import annotations
@@ -420,7 +422,7 @@ def build_departure_rewards(
 # in band i when EDGES[i-1] <= v < EDGES[i].
 WORK_START_EDGES = (7, 8, 9, 10, 12, 15)
 WORK_LENGTH_EDGES = (4, 7, 9, 11)
-# Clock hours of the arrival at an activity.
+# Clock hours of the arrival at an activity, and of the departure from it.
 ACTIVITY_START_EDGES = (7, 8, 9, 10, 12, 15, 18, 21)
 # Minutes of one stay.
 DWELL_EDGES = (15, 30, 60, 120, 240, 480)
@@ -475,13 +477,22 @@ def start_bins(stays: list[tuple[str, float, float]], day_origin_hour: float) ->
     )
 
 
+def end_bins(stays: list[tuple[str, float, float]], day_origin_hour: float) -> tuple[list[str], list[str]]:
+    """(activity types, departure clock bands) of the stays between the first and the last one."""
+    kept = stays[1:-1]
+    return (
+        [str(activity) for activity, _, _ in kept],
+        [str(band(day_origin_hour + (start + duration) / 60.0, ACTIVITY_START_EDGES)) for _, start, duration in kept],
+    )
+
+
 def activity_start_rewards(
     rollouts: list[tuple], truth: list[tuple], prior_strength: float, clip: float, balanced: bool = False
 ) -> list[float]:
-    """Mean per-activity arrival-band reward in (activity type x demographic) cells.
+    """Mean per-activity clock-band reward in (activity type x demographic) cells.
 
-    rollouts / truth: (demographics, activity types, arrival bands) from start_bins; a rollout
-    without a realized schedule has no activities and gets 0."""
+    rollouts / truth: (demographics, activity types, bands) from start_bins (arrivals) or
+    end_bins (departures); a rollout without a realized schedule has no activities and gets 0."""
     return distance_band_rewards(rollouts, truth, prior_strength, clip, balanced)
 
 
