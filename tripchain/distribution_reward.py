@@ -83,16 +83,13 @@ surveyed distribution when the per-person dwell reward is switched off.
 
 The work-schedule pair spreads a work day over 35 bins, and the reward of a short work day
 then depends on its arrival band (v3 train rollouts: days under 4 h of work were generated
-half as often as surveyed but had a mean reward of +0.03). Work start (work_start_rewards)
-scores the band of the first arrival at work alone, and dwell_bins(include_work=True) puts
-the work stays into the activity-dwell term with bands that split the long stays
-(DWELL_EDGES_WITH_WORK), so every activity type is scored in the one dwell term.
-
-Activity start (activity_start_rewards, Student2) scores the clock band of the arrival at
-every activity after the first stay, the return home included, in the cells of the dwell
-term; it takes the place of the work start, which covers work alone. Activity end is the
-same reward on the clock band of the departure from every activity between the first and the
-last stay (end_bins); the departure from the first stay is the first-departure term.
+half as often as surveyed but had a mean reward of +0.03). The two bands are scored apart
+instead: activity start (activity_start_rewards, Student2) scores the clock band of the
+arrival at every activity after the first stay, the return home included, in the cells of
+the dwell term, and dwell_bins(include_work=True) puts the work stays into the
+activity-dwell term with bands that split the long stays (DWELL_EDGES_WITH_WORK). The
+departure from an activity is not scored: it is the arrival plus the dwell (the reward on
+its band had a correlation of 0.47 with the start reward on the v3 train rollouts).
 """
 
 from __future__ import annotations
@@ -422,7 +419,7 @@ def build_departure_rewards(
 # in band i when EDGES[i-1] <= v < EDGES[i].
 WORK_START_EDGES = (7, 8, 9, 10, 12, 15)
 WORK_LENGTH_EDGES = (4, 7, 9, 11)
-# Clock hours of the arrival at an activity, and of the departure from it.
+# Clock hours of the arrival at an activity.
 ACTIVITY_START_EDGES = (7, 8, 9, 10, 12, 15, 18, 21)
 # Minutes of one stay.
 DWELL_EDGES = (15, 30, 60, 120, 240, 480)
@@ -444,12 +441,6 @@ def work_schedule_bin(stays: list[tuple[str, float, float]], day_origin_hour: fl
     start_hour = day_origin_hour + work[0][0] / 60.0
     hours = sum(duration for _, duration in work) / 60.0
     return f"{band(start_hour, WORK_START_EDGES)}_{band(hours, WORK_LENGTH_EDGES)}"
-
-
-def work_start_bin(stays: list[tuple[str, float, float]], day_origin_hour: float) -> str | None:
-    """Clock band of a day's first arrival at work, or None without work (stays as above)."""
-    value = work_schedule_bin(stays, day_origin_hour)
-    return value.split("_")[0] if value else None
 
 
 def dwell_bins(
@@ -477,22 +468,13 @@ def start_bins(stays: list[tuple[str, float, float]], day_origin_hour: float) ->
     )
 
 
-def end_bins(stays: list[tuple[str, float, float]], day_origin_hour: float) -> tuple[list[str], list[str]]:
-    """(activity types, departure clock bands) of the stays between the first and the last one."""
-    kept = stays[1:-1]
-    return (
-        [str(activity) for activity, _, _ in kept],
-        [str(band(day_origin_hour + (start + duration) / 60.0, ACTIVITY_START_EDGES)) for _, start, duration in kept],
-    )
-
-
 def activity_start_rewards(
     rollouts: list[tuple], truth: list[tuple], prior_strength: float, clip: float, balanced: bool = False
 ) -> list[float]:
-    """Mean per-activity clock-band reward in (activity type x demographic) cells.
+    """Mean per-activity arrival-band reward in (activity type x demographic) cells.
 
-    rollouts / truth: (demographics, activity types, bands) from start_bins (arrivals) or
-    end_bins (departures); a rollout without a realized schedule has no activities and gets 0."""
+    rollouts / truth: (demographics, activity types, arrival bands) from start_bins; a rollout
+    without a realized schedule has no activities and gets 0."""
     return distance_band_rewards(rollouts, truth, prior_strength, clip, balanced)
 
 
@@ -511,30 +493,6 @@ def work_schedule_rewards(
         for start in range(len(WORK_START_EDGES) + 1)
         for length in range(len(WORK_LENGTH_EDGES) + 1)
     }
-    return cell_value_rewards(rollouts, truth, vocabulary, prior_strength, clip, balanced)
-
-
-def work_start_rewards(
-    rollouts: list[tuple[dict[str, Any], str] | None],
-    truth: list[tuple[dict[str, Any], str]],
-    prior_strength: float,
-    clip: float,
-    balanced: bool = False,
-) -> list[float]:
-    """Work-start reward per rollout: as work_schedule_rewards, on work_start_bin values."""
-    vocabulary = {str(start) for start in range(len(WORK_START_EDGES) + 1)}
-    return cell_value_rewards(rollouts, truth, vocabulary, prior_strength, clip, balanced)
-
-
-def cell_value_rewards(
-    rollouts: list[tuple[dict[str, Any], str] | None],
-    truth: list[tuple[dict[str, Any], str]],
-    vocabulary: set[str],
-    prior_strength: float,
-    clip: float,
-    balanced: bool,
-) -> list[float]:
-    """log P/Q of one value per rollout in the demographic cells (0 for None)."""
     p = CellDistribution(truth, vocabulary, prior_strength)
     policy_items = [item for item in rollouts if item]
     scale = policy_scale(len(policy_items), len(truth), balanced)
