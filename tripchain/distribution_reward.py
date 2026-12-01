@@ -87,6 +87,10 @@ half as often as surveyed but had a mean reward of +0.03). Work start (work_star
 scores the band of the first arrival at work alone, and dwell_bins(include_work=True) puts
 the work stays into the activity-dwell term with bands that split the long stays
 (DWELL_EDGES_WITH_WORK), so every activity type is scored in the one dwell term.
+
+Activity start (activity_start_rewards, Student2) scores the clock band of the arrival at
+every activity after the first stay, the return home included, in the cells of the dwell
+term; it takes the place of the work start, which covers work alone.
 """
 
 from __future__ import annotations
@@ -416,6 +420,8 @@ def build_departure_rewards(
 # in band i when EDGES[i-1] <= v < EDGES[i].
 WORK_START_EDGES = (7, 8, 9, 10, 12, 15)
 WORK_LENGTH_EDGES = (4, 7, 9, 11)
+# Clock hours of the arrival at an activity.
+ACTIVITY_START_EDGES = (7, 8, 9, 10, 12, 15, 18, 21)
 # Minutes of one stay.
 DWELL_EDGES = (15, 30, 60, 120, 240, 480)
 # With the work stays: 4-7 h, 7-9 h, 9-11 h and 11 h+ are apart, as in WORK_LENGTH_EDGES.
@@ -458,6 +464,25 @@ def dwell_bins(
         if include_work or activity != "work"
     ]
     return [activity for activity, _ in kept], [value for _, value in kept]
+
+
+def start_bins(stays: list[tuple[str, float, float]], day_origin_hour: float) -> tuple[list[str], list[str]]:
+    """(activity types, arrival clock bands) of the stays after the first one (stays as above)."""
+    kept = stays[1:]
+    return (
+        [str(activity) for activity, _, _ in kept],
+        [str(band(day_origin_hour + start / 60.0, ACTIVITY_START_EDGES)) for _, start, _ in kept],
+    )
+
+
+def activity_start_rewards(
+    rollouts: list[tuple], truth: list[tuple], prior_strength: float, clip: float, balanced: bool = False
+) -> list[float]:
+    """Mean per-activity arrival-band reward in (activity type x demographic) cells.
+
+    rollouts / truth: (demographics, activity types, arrival bands) from start_bins; a rollout
+    without a realized schedule has no activities and gets 0."""
+    return distance_band_rewards(rollouts, truth, prior_strength, clip, balanced)
 
 
 def work_schedule_rewards(

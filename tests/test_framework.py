@@ -1295,6 +1295,21 @@ def test_work_start_reward_scores_the_arrival_band_alone():
     assert rewards[10] == 0.0
 
 
+def test_activity_start_reward_scores_every_arrival_within_its_activity_type():
+    from tripchain.distribution_reward import activity_start_rewards, start_bins
+
+    day = [("home", 0, 300), ("work", 330, 480), ("shopping", 900, 30), ("home", 1000, 0)]
+    # Origin 03:00: arrivals at 08:30, 18:00 and 19:40 (band 7 is 18-21); the first stay has no arrival.
+    assert start_bins(day, 3) == (["work", "shopping", "home"], ["2", "7", "7"])
+    assert start_bins(day[:1], 3) == ([], [])
+    demo = {"occupation": "self_employed", "age": 50, "gender": "male"}
+    truth = [(demo, ["work"], ["2"])] * 6 + [(demo, ["work"], ["5"])] * 4
+    rollouts = [(demo, ["work"], ["2"])] * 9 + [(demo, ["work"], ["5"])] + [(demo, [], [])]
+    rewards = activity_start_rewards(rollouts, truth, prior_strength=1.0, clip=3.0)
+    assert rewards[0] < 0 < rewards[9]
+    assert rewards[10] == 0.0
+
+
 def test_dwell_bins_with_work_keep_the_work_stays_and_split_the_long_ones():
     from tripchain.distribution_reward import dwell_bins
 

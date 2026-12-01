@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # v3 timedist (scripts/run_v3_timedist.sh) with the work-day pair term split
-# (configs/framework_grpo_train_v3_timesplit.yaml): Student2 is scored on the first arrival at
-# work alone, and the dwell term covers every activity type, work included. Both Students are
+# (configs/framework_grpo_train_v3_timesplit.yaml): Student2 is scored on the arrival
+# time of every activity, and the dwell term covers every activity type, work included. Both Students are
 # trained again from the v3 SFT adapters on the v3 train rollouts, re-scored.
 # Validation A: v3 LCS Student1 outputs + new Student2 (only Student2 differs from v3 LCS).
 # Validation B: new Student1 + new Student2.
@@ -21,7 +21,7 @@ OLD1="$V3/lcs/grpo/student1/final"; A1="$OUT/grpo/student1/final"; A2="$OUT/grpo
 STATE="$OUT/state"; LOGS="$OUT/logs"; LOCK="$V3/.rollout.lock"
 rm -f "$STATE/FAILED"; mkdir -p "$STATE" "$LOGS" "$OUT/updates" "$OUT/analysis"
 export INFERENCE_CPU_THREADS="${INFERENCE_CPU_THREADS:-4}" PYTHONUNBUFFERED=1
-grep -q "^    work_start: 0.83$" "$TRAIN_CFG" && grep -q "^    dwell: 0.0$" "$TRAIN_CFG" || { echo "$TRAIN_CFG: unexpected weights"; exit 2; }
+grep -q "^    activity_start: 1.02$" "$TRAIN_CFG" && grep -q "^    dwell: 0.0$" "$TRAIN_CFG" || { echo "$TRAIN_CFG: unexpected weights"; exit 2; }
 
 step() {
   local name="$1"; shift
