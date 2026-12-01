@@ -26,7 +26,7 @@ With distribution.trip_distance in the config, its spread and correlations are
 printed as well, and `trip_distance` is set to give it the same spread as the
 first-departure term (weights of the other terms are unchanged by it).
 
-With distribution.work_schedule or distribution.activity_dwell in the config, their
+With distribution.work_schedule, work_start or activity_dwell in the config, their
 spreads and their correlations with the other Student2 terms are printed (no weight is
 derived for them), and they count in `individual_share`.
 
@@ -52,7 +52,7 @@ from tripchain.common import load_config, resolve, rows_by_id  # noqa: E402
 
 
 # Student2 terms that are measured without a derived weight.
-EXTRA = ("work_schedule", "activity_dwell")
+EXTRA = ("work_schedule", "work_start", "activity_dwell")
 
 
 def rms(values: list[float]) -> float:

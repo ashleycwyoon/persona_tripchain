@@ -1282,6 +1282,31 @@ def test_dwell_bins_skip_work_and_the_first_and_last_stay():
     assert dwell_bins(["home"], [1440]) == ([], [])
 
 
+def test_work_start_reward_scores_the_arrival_band_alone():
+    from tripchain.distribution_reward import work_start_bin, work_start_rewards
+
+    day = [("home", 0, 600), ("work", 660, 180), ("home", 900, 0)]
+    assert work_start_bin(day, 3) == "5"
+    assert work_start_bin(day[:1], 3) is None
+    demo = {"occupation": "self_employed", "age": 50, "gender": "male"}
+    truth = [(demo, "2")] * 6 + [(demo, "5")] * 4
+    rewards = work_start_rewards([(demo, "2")] * 9 + [(demo, "5")] + [None], truth, prior_strength=1.0, clip=3.0)
+    assert rewards[0] < 0 < rewards[9]
+    assert rewards[10] == 0.0
+
+
+def test_dwell_bins_with_work_keep_the_work_stays_and_split_the_long_ones():
+    from tripchain.distribution_reward import dwell_bins
+
+    activities = ["home", "work", "eat_out", "work", "home"]
+    # 8 h -> band 6 (7-9 h), 10 h -> band 7 (9-11 h); without work both stays are left out.
+    assert dwell_bins(activities, [300, 480, 50, 600, 0], include_work=True) == (
+        ["work", "eat_out", "work"],
+        ["6", "2", "7"],
+    )
+    assert dwell_bins(activities, [300, 480, 50, 600, 0]) == (["eat_out"], ["2"])
+
+
 def test_activity_dwell_reward_compares_within_the_activity_type():
     from tripchain.distribution_reward import activity_dwell_rewards
 
