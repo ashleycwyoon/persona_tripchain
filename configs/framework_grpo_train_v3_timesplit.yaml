@@ -145,18 +145,18 @@ rewards:
     # prior 100 had the best validation log-loss (2.054 bits; 20: 2.059, 300: 2.056).
     # 1.04 gives it the first-departure spread (0.148 raw, v2/tripdist/weights.json); runs use 1.04 and 2.08.
     trip_distance: 0.69
-    # The arrival band of every activity after the first stay, the departure band of every
-    # activity between the first and the last stay (9 clock bands, realized schedule) and the
-    # dwell band of every activity type, work included, all in activity type x demographic
-    # cells; the work-day pair (work_schedule) and the work start alone (work_start) are off
-    # (tripchain/distribution_reward.py). Each has the spread of the other Student2 distribution
-    # terms (0.233; measured 0.228, 0.275 and 0.390 on the v3 SFT train rollouts,
-    # v3/timesplit/weights_measure.json). Correlations: start x end 0.47, start x first
-    # departure 0.27, start x dwell 0.23, end x dwell 0.22, end x first departure 0.12.
+    # The arrival band of every activity after the first stay (9 clock bands, realized schedule)
+    # and the dwell band of every activity type, work included, both in activity type x
+    # demographic cells; the work-day pair (work_schedule) and the work start alone (work_start)
+    # are off (tripchain/distribution_reward.py). Each has the spread of the other Student2
+    # distribution terms (0.233; measured 0.228 and 0.390 on the v3 SFT train rollouts,
+    # v3/timesplit/weights_measure.json; activity start x first departure corr 0.27, x dwell 0.23).
+    # activity_end (departure band of every activity) is off: a departure is the arrival plus
+    # the dwell, so it mostly repeats the two terms (corr 0.47 with the start, 0.22 with the dwell).
     work_schedule: 0.0
     work_start: 0.0
     activity_start: 1.02
-    activity_end: 0.85
+    activity_end: 0.0
     activity_dwell: 0.60
     activity_dwell_includes_work: true
     trip_distance_prior_strength: 100.0
