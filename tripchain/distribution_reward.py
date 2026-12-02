@@ -123,6 +123,17 @@ DISTANCE_LEVELS = (
     ("purpose",),
     (),
 )
+# Layers of the time terms (first departure, work schedule, activity dwell): the same reward
+# with the cells of one group size. "cell" is the chain above; "occupation" starts from the
+# occupation (hundreds to thousands of people), "population" from everyone, which sees a
+# shift that every small cell shares and none of them can tell from noise. The activity
+# type (and the first activity of the first departure) stays in every layer.
+DEMOGRAPHIC_LAYERS = {"cell": LEVELS, "occupation": LEVELS[2:], "population": LEVELS[3:]}
+ACTIVITY_LAYERS = {
+    "cell": DISTANCE_LEVELS,
+    "occupation": (("purpose", "occupation"), ("purpose",), ()),
+    "population": DISTANCE_LEVELS[3:],
+}
 
 
 def cell_values(demographics: dict[str, Any]) -> dict[str, str]:
@@ -342,7 +353,12 @@ def distance_mode_rewards(
 
 
 def distance_band_rewards(
-    rollouts: list[tuple], truth: list[tuple], prior_strength: float, clip: float, balanced: bool = False
+    rollouts: list[tuple],
+    truth: list[tuple],
+    prior_strength: float,
+    clip: float,
+    balanced: bool = False,
+    levels: tuple = DISTANCE_LEVELS,
 ) -> list[float]:
     """Mean per-trip distance-band reward in (trip purpose x demographic) cells.
 
@@ -356,10 +372,10 @@ def distance_band_rewards(
     true_items = [item for demo, purposes, bands in truth for item in items(demo, purposes, bands)]
     policy = [items(demo, purposes, bands) for demo, purposes, bands in rollouts]
     vocabulary = {band for _, band in true_items} | {band for own in policy for _, band in own}
-    p = CellDistribution(true_items, vocabulary, prior_strength, levels=DISTANCE_LEVELS)
+    p = CellDistribution(true_items, vocabulary, prior_strength, levels=levels)
     policy_items = [item for own in policy for item in own]
     scale = policy_scale(len(policy_items), len(true_items), balanced)
-    q = CellDistribution(policy_items, vocabulary, prior_strength * scale, 0.5 * scale, levels=DISTANCE_LEVELS)
+    q = CellDistribution(policy_items, vocabulary, prior_strength * scale, 0.5 * scale, levels=levels)
     rewards = []
     for own in policy:
         if not own:
@@ -389,6 +405,7 @@ def build_departure_rewards(
     prior_strength: float,
     clip: float,
     balanced: bool = False,
+    levels: tuple = LEVELS,
 ) -> list[float]:
     """First-departure reward per rollout (0 for a rollout without one).
 
@@ -398,10 +415,12 @@ def build_departure_rewards(
     Q for each rollout is counted without that rollout.
     """
     vocabulary = {str(hour) for hour in range(DEPARTURE_HOURS)}
-    p = CellDistribution([(demo, hour, purpose) for demo, purpose, hour in truth], vocabulary, prior_strength)
+    p = CellDistribution(
+        [(demo, hour, purpose) for demo, purpose, hour in truth], vocabulary, prior_strength, levels=levels
+    )
     policy_items = [(demo, hour, purpose) for item in rollouts if item for demo, purpose, hour in [item]]
     scale = policy_scale(len(policy_items), len(truth), balanced)
-    q = CellDistribution(policy_items, vocabulary, prior_strength * scale, 0.5 * scale)
+    q = CellDistribution(policy_items, vocabulary, prior_strength * scale, 0.5 * scale, levels=levels)
     rewards = []
     for item in rollouts:
         if item is None:
@@ -484,6 +503,7 @@ def work_schedule_rewards(
     prior_strength: float,
     clip: float,
     balanced: bool = False,
+    levels: tuple = LEVELS,
 ) -> list[float]:
     """Work-schedule reward per rollout (0 for None: no work, or no realized schedule).
 
@@ -493,18 +513,23 @@ def work_schedule_rewards(
         for start in range(len(WORK_START_EDGES) + 1)
         for length in range(len(WORK_LENGTH_EDGES) + 1)
     }
-    p = CellDistribution(truth, vocabulary, prior_strength)
+    p = CellDistribution(truth, vocabulary, prior_strength, levels=levels)
     policy_items = [item for item in rollouts if item]
     scale = policy_scale(len(policy_items), len(truth), balanced)
-    q = CellDistribution(policy_items, vocabulary, prior_strength * scale, 0.5 * scale)
+    q = CellDistribution(policy_items, vocabulary, prior_strength * scale, 0.5 * scale, levels=levels)
     return [log_ratio(p, q, item[0], item[1], clip, Counter([item[1]])) if item else 0.0 for item in rollouts]
 
 
 def activity_dwell_rewards(
-    rollouts: list[tuple], truth: list[tuple], prior_strength: float, clip: float, balanced: bool = False
+    rollouts: list[tuple],
+    truth: list[tuple],
+    prior_strength: float,
+    clip: float,
+    balanced: bool = False,
+    levels: tuple = DISTANCE_LEVELS,
 ) -> list[float]:
     """Mean per-activity dwell-band reward in (activity type x demographic) cells.
 
     rollouts / truth: (demographics, activity types, dwell bands) from dwell_bins. The cells and
     the leave-one-out are those of the trip distance, with the activity type as the purpose."""
-    return distance_band_rewards(rollouts, truth, prior_strength, clip, balanced)
+    return distance_band_rewards(rollouts, truth, prior_strength, clip, balanced, levels)

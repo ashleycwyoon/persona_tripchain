@@ -55,7 +55,10 @@ type x demographic cells (priors `work_schedule_prior_strength`,
 `activity_dwell_prior_strength`). `activity_dwell_includes_work: true` puts the work stays
 into the activity-dwell term. `activity_start` scores the arrival band of every activity
 after the first stay, from the realized schedule, in activity type x demographic cells
-(prior `activity_start_prior_strength`).
+(prior `activity_start_prior_strength`). `time_layers` (default `[cell]`) lists the group
+sizes the first-departure, work-schedule and activity-dwell terms are scored at
+(`cell`, `occupation`, `population`; tripchain/distribution_reward.py); each term is the
+mean of its layers.
 
 The distribution terms are not centered within the person (or branch). Each
 sample keeps its own weighted log P/Q, which already compares it with the group
@@ -92,6 +95,8 @@ from tripchain.common import load_config, resolve, rows_by_id  # noqa: E402
 from tripchain.distribution_reward import (  # noqa: E402
     build_departure_rewards,
     activity_count_rewards,
+    ACTIVITY_LAYERS,
+    DEMOGRAPHIC_LAYERS,
     activity_dwell_rewards,
     activity_start_rewards,
     build_distribution_rewards,
@@ -224,6 +229,13 @@ def add_distribution_rewards(rows: list[dict], config: dict, targets: dict[str, 
         count_rewards = activity_count_rewards(
             branches, truth, float(settings.get("prior_strength", 20.0)), float(settings.get("clip", 3.0)), balanced
         )
+    layers = settings.get("time_layers") or ["cell"]
+
+    def layered(build, chains: dict, *args) -> list[float]:
+        """Mean over the layers of one time term."""
+        per_layer = [build(*args, levels=chains[layer]) for layer in layers]
+        return [sum(values) / len(values) for values in zip(*per_layer)]
+
     departure_weight = float(settings.get("first_departure", 0.0))
     departure_rewards = [0.0] * len(rows)
     if departure_weight:
@@ -240,7 +252,9 @@ def add_distribution_rewards(rows: list[dict], config: dict, targets: dict[str, 
                         ),
                     )
                 )
-        departure_rewards = build_departure_rewards(
+        departure_rewards = layered(
+            build_departure_rewards,
+            DEMOGRAPHIC_LAYERS,
             [generated_departure(row) for row in rows],
             departure_truth,
             float(settings.get("prior_strength", 20.0)),
@@ -292,7 +306,9 @@ def add_distribution_rewards(rows: list[dict], config: dict, targets: dict[str, 
             value = work_schedule_bin(stays, origin)
             if person_id in people and value:
                 work_truth.append((people[person_id].get("demographics", people[person_id]), value))
-        work_rewards = work_schedule_rewards(
+        work_rewards = layered(
+            work_schedule_rewards,
+            DEMOGRAPHIC_LAYERS,
             [generated_work_schedule(row, origin) for row in rows],
             work_truth,
             float(settings.get("work_schedule_prior_strength", settings.get("prior_strength", 20.0))),
@@ -364,7 +380,9 @@ def add_distribution_rewards(rows: list[dict], config: dict, targets: dict[str, 
                     ),
                 )
             )
-        dwell_rewards = activity_dwell_rewards(
+        dwell_rewards = layered(
+            activity_dwell_rewards,
+            ACTIVITY_LAYERS,
             generated_dwell,
             dwell_truth,
             float(settings.get("activity_dwell_prior_strength", settings.get("prior_strength", 20.0))),
@@ -418,6 +436,7 @@ def add_distribution_rewards(rows: list[dict], config: dict, targets: dict[str, 
     return {
         "distribution_baseline": "demographic_cell",
         "distribution_balanced_smoothing": balanced,
+        "distribution_time_layers": layers,
         "distribution_truth_people": len(truth),
         "distribution_branches": len(branches),
         "distribution_sequence_mean": sum(sequence_rewards) / max(1, len(sequence_rewards)),

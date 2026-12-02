@@ -1274,6 +1274,24 @@ def test_work_schedule_reward_favours_the_schedule_the_policy_lacks():
     assert rewards[10] == 0.0
 
 
+def test_population_layer_scores_the_pooled_shares():
+    from tripchain.distribution_reward import DEMOGRAPHIC_LAYERS, work_schedule_rewards
+
+    # Twenty cells of ten people; in each the surveyed days are 6 x "2_2" and 4 x "5_1",
+    # and the policy has one "5_1" too few.
+    truth, rollouts = [], []
+    for index in range(20):
+        demo = {"occupation": f"job{index}", "age": 30, "gender": "male"}
+        truth += [(demo, "2_2")] * 6 + [(demo, "5_1")] * 4
+        rollouts += [(demo, "2_2")] * 7 + [(demo, "5_1")] * 3
+    rewards = work_schedule_rewards(
+        rollouts, truth, prior_strength=20.0, clip=3.0, levels=DEMOGRAPHIC_LAYERS["population"]
+    )
+    # 200 people in one group: the reward is the log ratio of the pooled shares.
+    assert rewards[0] == pytest.approx(math.log(0.6 / 0.7), abs=0.02)
+    assert rewards[7] == pytest.approx(math.log(0.4 / 0.3), abs=0.02)
+
+
 def test_dwell_bins_skip_work_and_the_first_and_last_stay():
     from tripchain.distribution_reward import dwell_bins
 
