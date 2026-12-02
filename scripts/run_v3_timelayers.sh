@@ -3,8 +3,7 @@
 # (configs/framework_grpo_train_v3_timelayers.yaml): the first departure, the work schedule and
 # the activity dwell are each the mean of a cell, an occupation and a population layer. Both Students are
 # trained again from the v3 SFT adapters on the v3 train rollouts, re-scored.
-# Validation A: v3 LCS Student1 outputs + new Student2 (only Student2 differs from v3 LCS).
-# Validation B: new Student1 + new Student2.
+# Validation: new Student1 + new Student2 (the one with the v3 LCS Student1 outputs is left out).
 # Every step leaves v3/timelayers/state/<name>.done; re-running skips finished steps.
 # Usage: bash scripts/run_v3_timelayers.sh
 # Needs GPUs 0 and 1 and GraphHopper. Environment: PYTHON, DATA_HOME, OUTPUT_HOME, HF_HUB_CACHE.
@@ -17,7 +16,7 @@ V3="$RUNS/v3"; OUT="$V3/timelayers"; LCS="$V3/lcs/post_rl_validation"
 TRAIN_CFG=configs/framework_grpo_train_v3_timelayers.yaml; CFG=configs/framework_v3_validation.yaml
 N=2653; GT=$DATA/processed_v3/validation/ground_truth_tripmode.jsonl
 SFT1="$RUNS/runs/student1_v3_sft/final"; SFT2="$RUNS/runs/student2_v3_sft/final"
-OLD1="$V3/lcs/grpo/student1/final"; A1="$OUT/grpo/student1/final"; A2="$OUT/grpo/student2/final"
+A1="$OUT/grpo/student1/final"; A2="$OUT/grpo/student2/final"
 STATE="$OUT/state"; LOGS="$OUT/logs"; LOCK="$V3/.rollout.lock"
 rm -f "$STATE/FAILED"; mkdir -p "$STATE" "$LOGS" "$OUT/updates" "$OUT/analysis"
 export INFERENCE_CPU_THREADS="${INFERENCE_CPU_THREADS:-4}" PYTHONUNBUFFERED=1
@@ -60,10 +59,7 @@ step prep_updates $PY scripts/prepare_policy_updates.py "$V3"/grpo_train/s1_seed
 step grpo_student1 grpo student1 1 "$SFT1"
 wait "$S2"
 
-# A: the repaired Student1 outputs of the v3 LCS validation (the ones before its repair are not kept).
-mkdir -p "$OUT/old_s1_new_s2" "$OUT/new_s1_new_s2"
-[ -e "$OUT/old_s1_new_s2/student1.jsonl" ] || cp "$LCS/student1.jsonl" "$OUT/old_s1_new_s2/student1.jsonl"
-validate old_s1_new_s2 "$OLD1"
+mkdir -p "$OUT/new_s1_new_s2"
 step s1_new_s1_new_s2 $PY scripts/run_student_inference_2gpu.py student1 --config "$CFG" --gpus 0,1 --batch-size 32 \
   --limit "$N" --seed 42 --output "$OUT/new_s1_new_s2/student1.jsonl" --resume --adapter "$A1"
 validate new_s1_new_s2 "$A1"
