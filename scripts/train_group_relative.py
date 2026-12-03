@@ -232,6 +232,7 @@ def main() -> None:
                 if step not in refresh_steps:
                     return
                 policy.save_pretrained(refresh_dir / f"step_{step}")
+                tokenizer.save_pretrained(refresh_dir / f"step_{step}")
                 # The sample of the current policy is generated on this GPU meanwhile.
                 torch.cuda.empty_cache()
                 (refresh_dir / f"step_{step}.ready").touch()
