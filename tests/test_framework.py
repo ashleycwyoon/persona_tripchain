@@ -1292,6 +1292,26 @@ def test_population_layer_scores_the_pooled_shares():
     assert rewards[7] == pytest.approx(math.log(0.4 / 0.3), abs=0.02)
 
 
+def test_a_scored_only_sample_takes_its_reward_from_the_policy_sample():
+    from tripchain.distribution_reward import work_schedule_rewards
+
+    demo = {"occupation": "self_employed", "age": 50, "gender": "male"}
+    truth = [(demo, "2_2")] * 6 + [(demo, "5_1")] * 4
+    # The policy now generates the surveyed shares; the two old rollouts are only scored.
+    current = [(demo, "2_2")] * 60 + [(demo, "5_1")] * 40
+    old = [(demo, "2_2"), (demo, "5_1")]
+    rewards = work_schedule_rewards(
+        current + old, truth, prior_strength=1.0, clip=3.0, counted=[True] * 100 + [False] * 2
+    )
+    assert abs(rewards[-2]) < 0.05 and abs(rewards[-1]) < 0.05
+    # Counted with the old policy's own rollouts (nine to one), the rare schedule was pushed.
+    stale = work_schedule_rewards([(demo, "2_2")] * 9 + [(demo, "5_1")], truth, prior_strength=1.0, clip=3.0)
+    assert stale[9] > 0.5
+    # A scored-only sample changes nobody else's reward.
+    alone = work_schedule_rewards(current, truth, prior_strength=1.0, clip=3.0)
+    assert rewards[:100] == pytest.approx(alone)
+
+
 def test_dwell_bins_skip_work_and_the_first_and_last_stay():
     from tripchain.distribution_reward import dwell_bins
 

@@ -53,6 +53,17 @@ def main() -> None:
         default=None,
         help="continue an interrupted run from its checkpoint (optimizer, scheduler, data position)",
     )
+    parser.add_argument(
+        "--refresh-steps",
+        default="",
+        help="comma-separated steps at which training pauses for refreshed advantages (see --refresh-dir)",
+    )
+    parser.add_argument(
+        "--refresh-dir",
+        default=None,
+        help="at a refresh step N the adapter is saved to <dir>/step_N and training waits for "
+        "<dir>/step_N.updates.jsonl (the same rows in the same order, new group_advantage) and <dir>/step_N.go",
+    )
     args = parser.parse_args()
 
     import torch
@@ -201,6 +212,44 @@ def main() -> None:
         data_collator=collate,
     )
     trainer._ratio_log = []
+    refresh_steps = {int(step) for step in args.refresh_steps.split(",") if step.strip()}
+    if refresh_steps:
+        import time
+
+        from transformers import TrainerCallback
+
+        refresh_dir = Path(args.refresh_dir)
+        refresh_dir.mkdir(parents=True, exist_ok=True)
+
+        class RefreshAdvantages(TrainerCallback):
+            """Pause, hand the current adapter out and take the advantages scored against it.
+
+            The process keeps its optimizer, schedule and data order, so the run differs from
+            an uninterrupted one only in the advantages of the rows still to come."""
+
+            def on_step_end(self, training_args, state, control, **kwargs):
+                step = state.global_step
+                if step not in refresh_steps:
+                    return
+                policy.save_pretrained(refresh_dir / f"step_{step}")
+                # The sample of the current policy is generated on this GPU meanwhile.
+                torch.cuda.empty_cache()
+                (refresh_dir / f"step_{step}.ready").touch()
+                updates, go = refresh_dir / f"step_{step}.updates.jsonl", refresh_dir / f"step_{step}.go"
+                while not go.exists():
+                    time.sleep(20)
+                fresh = [json.loads(line) for line in updates.open(encoding="utf-8") if line.strip()]
+                same = len(fresh) == len(rows) and all(
+                    (a["person_id"], a.get("rollout_id")) == (b["person_id"], b.get("rollout_id"))
+                    for a, b in zip(fresh, rows)
+                )
+                if not same:
+                    raise RuntimeError(f"{updates}: rows differ from --updates")
+                for row, new in zip(rows, fresh):
+                    row["group_advantage"] = new["group_advantage"]
+                print(f"step {step}: advantages refreshed from {updates}", flush=True)
+
+        trainer.add_callback(RefreshAdvantages())
     trainer.train(resume_from_checkpoint=args.resume_from_checkpoint)
     final = Path(args.output) / "final"
     policy.save_pretrained(final)
