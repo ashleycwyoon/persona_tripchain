@@ -1356,3 +1356,47 @@ def test_activity_dwell_reward_compares_within_the_activity_type():
     rewards = activity_dwell_rewards(rollouts, truth, prior_strength=1.0, clip=3.0)
     assert rewards[0] < 0 < rewards[9]
     assert rewards[10] == 0.0
+
+
+def test_extra_candidates_are_accepted_when_they_leave_in_another_half_hour(tmp_path):
+    import subprocess
+    import sys
+
+    def rows(path, values):
+        path.write_text(
+            "".join(
+                json.dumps(
+                    {
+                        "person_id": person,
+                        "status": "ok",
+                        "activity_sequence": ["home", "work", "home"],
+                        "location_dwell_by_activity": [{"dwell_time_min": minutes}],
+                    }
+                )
+                + "\n"
+                for person, minutes in values
+            )
+        )
+
+    script = [sys.executable, "scripts/select_extra_candidates.py"]
+    rows(tmp_path / "student1.jsonl", [("a", 0), ("b", 0), ("c", 0)])
+    rows(tmp_path / "first.jsonl", [("a", 300), ("b", 300), ("c", 300)])
+    # a: 05:00 and 05:20 after the origin are one half hour; b: another one; c: the same minute.
+    rows(tmp_path / "second.jsonl", [("a", 320), ("b", 330), ("c", 300)])
+    subprocess.run(
+        [*script, "departures", "--student1", tmp_path / "student1.jsonl", "--student2", tmp_path / "first.jsonl"]
+        + [tmp_path / "second.jsonl", "--people", tmp_path / "try_1.jsonl", "--values", tmp_path / "values.json"],
+        check=True,
+    )
+    assert json.loads((tmp_path / "values.json").read_text()) == {"a": "10", "c": "10"}
+    rows(tmp_path / "tried.jsonl", [("a", 420), ("c", 310)])
+    subprocess.run(
+        [*script, "accept", "--kind", "departure", "--tried", tmp_path / "tried.jsonl", "--values"]
+        + [tmp_path / "values.json", "--accepted", tmp_path / "accepted.jsonl", "--source", tmp_path / "try_1.jsonl"]
+        + ["--people", tmp_path / "try_2.jsonl"],
+        check=True,
+    )
+    accepted = [json.loads(line)["person_id"] for line in (tmp_path / "accepted.jsonl").read_text().splitlines()]
+    remaining = [json.loads(line)["person_id"] for line in (tmp_path / "try_2.jsonl").read_text().splitlines()]
+    assert (accepted, remaining) == (["a"], ["c"])
+
