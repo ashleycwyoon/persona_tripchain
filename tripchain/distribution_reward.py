@@ -129,6 +129,7 @@ DISTANCE_LEVELS = (
 # shift that every small cell shares and none of them can tell from noise. The activity
 # type (and the first activity of the first departure) stays in every layer.
 DEMOGRAPHIC_LAYERS = {"cell": LEVELS, "occupation": LEVELS[2:], "population": LEVELS[3:]}
+MODE_DISTANCE_POPULATION = MODE_DISTANCE_LEVELS[3:]
 ACTIVITY_LAYERS = {
     "cell": DISTANCE_LEVELS,
     "occupation": (("purpose", "occupation"), ("purpose",), ()),
@@ -267,6 +268,7 @@ def activity_count_rewards(
     clip: float,
     balanced: bool = False,
     counted: list[bool] | None = None,
+    levels: tuple = LEVELS,
 ) -> list[float]:
     """Activity-count reward per Student1 branch, in the demographic cells of the sequence reward.
 
@@ -279,8 +281,8 @@ def activity_count_rewards(
     vocabulary = {str(count) for count in range(1, MAX_COUNT + 1)}
     sample = in_policy(policy_counts, counted)
     scale = policy_scale(len(sample), len(true_counts), balanced)
-    p = CellDistribution(true_counts, vocabulary, prior_strength)
-    q = CellDistribution(sample, vocabulary, prior_strength * scale, 0.5 * scale)
+    p = CellDistribution(true_counts, vocabulary, prior_strength, levels=levels)
+    q = CellDistribution(sample, vocabulary, prior_strength * scale, 0.5 * scale, levels=levels)
     own = counted or [True] * len(policy_counts)
     return [
         log_ratio(p, q, demo, value, clip, Counter([value]) if keep else None)
@@ -298,6 +300,8 @@ def build_distribution_rewards(
     balanced: bool = False,
     counted_branches: list[bool] | None = None,
     counted: list[bool] | None = None,
+    levels: tuple = LEVELS,
+    mode_levels: tuple = MODE_DISTANCE_LEVELS,
 ) -> tuple[list[float], list[float]]:
     """Sequence reward per Student1 branch and mean trip-mode reward per rollout.
 
@@ -313,10 +317,10 @@ def build_distribution_rewards(
     true_sequences = [(demo, sequence_key(seq)) for demo, seq, *_ in truth]
     policy_sequences = [(demo, sequence_key(seq)) for demo, seq in branches]
     vocabulary = {value for _, value in true_sequences} | {value for _, value in policy_sequences}
-    p_sequence = CellDistribution(true_sequences, vocabulary, prior_strength)
+    p_sequence = CellDistribution(true_sequences, vocabulary, prior_strength, levels=levels)
     sample = in_policy(policy_sequences, counted_branches)
     scale = policy_scale(len(sample), len(true_sequences), balanced)
-    q_sequence = CellDistribution(sample, vocabulary, prior_strength * scale, 0.5 * scale)
+    q_sequence = CellDistribution(sample, vocabulary, prior_strength * scale, 0.5 * scale, levels=levels)
     sequence_rewards = [
         log_ratio(p_sequence, q_sequence, demo, value, clip, Counter([value]) if keep else None)
         for (demo, value), keep in zip(policy_sequences, counted_branches or [True] * len(policy_sequences))
@@ -330,14 +334,15 @@ def build_distribution_rewards(
             clip,
             balanced,
             counted,
+            mode_levels,
         )
     true_modes = [(demo, mode) for demo, _, modes, *_ in truth for mode in modes]
     policy_modes = [(demo, mode) for demo, modes, *_ in rollouts for mode in modes]
     vocabulary = {mode for _, mode in true_modes} | {mode for _, mode in policy_modes}
-    p_mode = CellDistribution(true_modes, vocabulary, prior_strength)
+    p_mode = CellDistribution(true_modes, vocabulary, prior_strength, levels=levels)
     sample = [(demo, mode) for demo, modes, *_ in in_policy(rollouts, counted) for mode in modes]
     scale = policy_scale(len(sample), len(true_modes), balanced)
-    q_mode = CellDistribution(sample, vocabulary, prior_strength * scale, 0.5 * scale)
+    q_mode = CellDistribution(sample, vocabulary, prior_strength * scale, 0.5 * scale, levels=levels)
     mode_rewards = []
     for (demo, modes, *_), keep in zip(rollouts, counted or [True] * len(rollouts)):
         own = Counter(modes) if keep else None
@@ -354,6 +359,7 @@ def distance_mode_rewards(
     clip: float,
     balanced: bool = False,
     counted: list[bool] | None = None,
+    levels: tuple = MODE_DISTANCE_LEVELS,
 ) -> list[float]:
     """Mean per-trip mode reward in (distance band x demographic) cells.
 
@@ -365,10 +371,10 @@ def distance_mode_rewards(
     true_items = [item for demo, _, modes, bands in truth for item in items(demo, modes, bands)]
     policy = [items(demo, modes, bands) for demo, modes, bands in rollouts]
     vocabulary = {mode for _, mode in true_items} | {mode for own in policy for _, mode in own}
-    p = CellDistribution(true_items, vocabulary, prior_strength, levels=MODE_DISTANCE_LEVELS)
+    p = CellDistribution(true_items, vocabulary, prior_strength, levels=levels)
     policy_items = [item for own in in_policy(policy, counted) for item in own]
     scale = policy_scale(len(policy_items), len(true_items), balanced)
-    q = CellDistribution(policy_items, vocabulary, prior_strength * scale, 0.5 * scale, levels=MODE_DISTANCE_LEVELS)
+    q = CellDistribution(policy_items, vocabulary, prior_strength * scale, 0.5 * scale, levels=levels)
     rewards = []
     for own, keep in zip(policy, counted or [True] * len(policy)):
         if not own:
@@ -529,12 +535,13 @@ def activity_start_rewards(
     clip: float,
     balanced: bool = False,
     counted: list[bool] | None = None,
+    levels: tuple = DISTANCE_LEVELS,
 ) -> list[float]:
     """Mean per-activity arrival-band reward in (activity type x demographic) cells.
 
     rollouts / truth: (demographics, activity types, arrival bands) from start_bins; a rollout
     without a realized schedule has no activities and gets 0."""
-    return distance_band_rewards(rollouts, truth, prior_strength, clip, balanced, counted=counted)
+    return distance_band_rewards(rollouts, truth, prior_strength, clip, balanced, levels, counted)
 
 
 def work_schedule_rewards(

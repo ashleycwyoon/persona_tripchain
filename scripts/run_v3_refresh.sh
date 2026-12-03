@@ -4,9 +4,9 @@
 # answer with the share the policy generates; that share is counted once, from rollouts made
 # before training, so a share the policy has already corrected keeps being pushed. Here
 # training pauses at 1/4, 2/4 and 3/4 of its steps: both adapters generate MONITOR train
-# people, the remaining training rollouts are scored against that sample
-# (prepare_policy_updates.py --policy-rollouts) and training continues with those advantages
-# (train_group_relative.py --refresh-steps).
+# people, every reward is moved by the change of the generated share since the training
+# rollouts were made (prepare_policy_updates.py --policy-rollouts) and training continues
+# with those advantages (train_group_relative.py --refresh-steps).
 # Validation: new Student1 + new Student2, compared with v3 LCS and with timedist.
 # Every step leaves v3/refresh/state/<name>.done; a re-run skips finished generation and
 # evaluation steps but trains again from the start.
