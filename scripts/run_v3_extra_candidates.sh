@@ -8,14 +8,16 @@
 # The rollouts land in v3/grpo_train_extra/{A/s2_sample1,A/s2_sample2,B/*}/rollouts.jsonl.
 # Every step leaves v3/grpo_train_extra/state/<name>.done; re-running skips finished steps.
 # Usage: bash scripts/run_v3_extra_candidates.sh
+# EXTRA_TRAIN / EXTRA_OUT / EXTRA_CFG / TRIES: the candidates to draw again for, the output, the
+# config whose inference settings draw them, and the maximum number of tries.
 # Needs GPUs 0 and 1 and GraphHopper. Environment: PYTHON, DATA_HOME, OUTPUT_HOME, HF_HUB_CACHE.
 set -euo pipefail
 main() {
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 PY="${PYTHON:-python}"
 RUNS="${OUTPUT_HOME:-$HOME/outputs}/tripchain_1030"; DATA="${DATA_HOME:-$HOME/data}/tripchain_1030"
-V3="$RUNS/v3"; TRAIN="$V3/grpo_train"; OUT="$V3/grpo_train_extra"; TRIES="${TRIES:-4}"
-CFG=configs/framework_grpo_train_v3.yaml; PEOPLE="$DATA/processed_v2ctx/train/demographics_with_residence.jsonl"
+V3="$RUNS/v3"; TRAIN="${EXTRA_TRAIN:-$V3/grpo_train}"; OUT="${EXTRA_OUT:-$V3/grpo_train_extra}"; TRIES="${TRIES:-4}"
+CFG="${EXTRA_CFG:-configs/framework_grpo_train_v3.yaml}"; PEOPLE="$DATA/processed_v2ctx/train/demographics_with_residence.jsonl"
 STATE="$OUT/state"; LOGS="$OUT/logs"; LOCK="$V3/.rollout.lock"
 rm -f "$STATE/FAILED"; mkdir -p "$STATE" "$LOGS" "$OUT/A" "$OUT/B"
 export INFERENCE_CPU_THREADS="${INFERENCE_CPU_THREADS:-4}" PYTHONUNBUFFERED=1
