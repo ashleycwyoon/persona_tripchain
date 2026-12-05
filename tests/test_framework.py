@@ -1400,3 +1400,32 @@ def test_extra_candidates_are_accepted_when_they_leave_in_another_half_hour(tmp_
     remaining = [json.loads(line)["person_id"] for line in (tmp_path / "try_2.jsonl").read_text().splitlines()]
     assert (accepted, remaining) == (["a"], ["c"])
 
+
+def test_weighted_overlap_ranks_a_swapped_day_above_a_missing_activity():
+    from tripchain.rewards import weighted_overlap_reward
+
+    target = ["home", "work", "leisure", "home"]
+    candidates = [target, ["home", "leisure", "work", "home"], ["home", "work", "home"], ["home", "leisure", "home"]]
+    # Work 9 h and leisure 1 h: same > swapped > leisure missing > work missing.
+    long_work = [weighted_overlap_reward(c, target, [600, 540, 60, 300]) for c in candidates]
+    assert long_work[0] == pytest.approx(1.0)
+    assert long_work[0] > long_work[1] > long_work[2] > long_work[3]
+    # The weights are this person's dwell: with 30 min of work and 5 h of leisure, missing leisure costs more.
+    short_work = [weighted_overlap_reward(c, target, [600, 30, 300, 300]) for c in candidates]
+    assert short_work[3] > short_work[2]
+    # An activity the target does not have only lowers the score.
+    assert weighted_overlap_reward(["home", "work", "shopping", "leisure", "home"], target, [600, 540, 60, 300]) < 1.0
+    assert weighted_overlap_reward([], target, [600, 540, 60, 300]) == 0.0
+
+
+def test_weighted_overlap_matches_the_longest_stay_of_a_repeated_activity():
+    from tripchain.rewards import weighted_overlap_reward
+
+    target = ["home", "work", "work", "home"]
+    one_work = ["home", "work", "home"]
+    # The one predicted work is matched to the 5-hour stay wherever it is, so only the 30-minute stay is missing.
+    first_long = weighted_overlap_reward(one_work, target, [300, 300, 30, 400])
+    second_long = weighted_overlap_reward(one_work, target, [300, 30, 300, 400])
+    assert first_long == pytest.approx(second_long)
+    # Missing a 30-minute stay of two costs less than missing half of an equally split day.
+    assert first_long > weighted_overlap_reward(one_work, target, [300, 165, 165, 400])

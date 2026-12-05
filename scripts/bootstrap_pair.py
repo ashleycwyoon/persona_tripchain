@@ -28,7 +28,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 from evaluate_population import location_key, realized_timing, truth_timing  # noqa: E402
 from tripchain.population_metrics import population_metrics  # noqa: E402
-from tripchain.rewards import lcs_pairs  # noqa: E402
+from tripchain.rewards import lcs_pairs, weighted_overlap_reward  # noqa: E402
 
 JSD_KEYS = [
     "sequence_pattern",
@@ -85,6 +85,9 @@ def people_for(rollouts: Path, truth: dict[str, dict]) -> dict[str, dict]:
         out[pid] = {
             "exact": float(pseq == tseq),
             "lcs": 2 * len(pairs) / max(1, len(pseq) + len(tseq)),
+            "overlap": weighted_overlap_reward(
+                pseq, tseq, [float(a.get("dwell_time_min") or 0) for a in target["activities"]]
+            ),
             "loc": loc,
             "dwell": dwell,
             "mode": mode,
@@ -106,6 +109,7 @@ def summarize(people: list[dict]) -> dict[str, float]:
     return {
         "exact": float(np.mean([p["exact"] for p in people])),
         "lcs": float(np.mean([p["lcs"] for p in people])),
+        "overlap": float(np.mean([p["overlap"] for p in people])),
         "location": float(np.mean(flat("loc"))),
         "dwell30": float(np.mean(flat("dwell"))),
         "trip_mode": float(np.mean(flat("mode"))),

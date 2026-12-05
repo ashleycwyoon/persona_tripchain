@@ -106,6 +106,75 @@ def _fewest_chunks(predicted: list[str], target: list[str]) -> tuple[int, int]:
     return best[0], matches
 
 
+# Median dwell (min) per activity type between the first and the last stay, train ground truth
+# (v3, 2026-12-05). Weights an activity the target does not have.
+TYPICAL_DWELL_MIN = {
+    "work": 370.0,
+    "school": 260.0,
+    "home": 85.0,
+    "leisure": 80.0,
+    "eat_out": 60.0,
+    "medical": 50.0,
+    "other": 30.0,
+    "shopping": 20.0,
+    "escort_care": 5.0,
+}
+MIN_ACTIVITY_WEIGHT = 0.3
+ORDER_PENALTY = 0.7
+OVERLAP_POWER = 2.0
+
+
+def activity_weight(activity: str, dwell_min: float) -> float:
+    """sqrt(log(1 + dwell / 60 min)), at least MIN_ACTIVITY_WEIGHT; home is 1 (its first and last
+    stays hold the night)."""
+    if activity == "home":
+        return 1.0
+    return max(MIN_ACTIVITY_WEIGHT, math.sqrt(math.log1p(max(0.0, float(dwell_min)) / 60.0)))
+
+
+def weighted_overlap_reward(predicted: list[str], target: list[str], target_dwell_min: list[float]) -> float:
+    """Activity overlap regardless of order, weighted by the target's own dwell, times an order penalty.
+
+    Activities are matched one to one by type; when the target has more of a type, the longest
+    target stays are matched first. A matched activity weighs what its target stay weighs, an
+    unmatched predicted one what its type typically weighs (TYPICAL_DWELL_MIN). With
+    overlap = 2 x matched weight / (predicted weight + target weight) and order = the heaviest
+    run of matches kept in target order / matched weight, the score is
+    overlap ** OVERLAP_POWER x (1 - ORDER_PENALTY x (1 - order)). A swapped day therefore scores
+    above a day missing an activity, and a day missing a long stay below one missing a short stay
+    (target home-work 9 h-leisure 1 h-home: same 1.00, swapped 0.87, no leisure 0.80, no work 0.62).
+    """
+    if not predicted or not target:
+        return 0.0
+    target_weights = [activity_weight(a, d) for a, d in zip(target, target_dwell_min)]
+    free: dict[str, list[int]] = {}
+    for index in sorted(range(len(target)), key=lambda i: -target_weights[i]):
+        free.setdefault(target[index], []).append(index)
+    weights, matches = [], []
+    for activity in predicted:
+        if free.get(activity):
+            index = free[activity].pop(0)
+            weights.append(target_weights[index])
+            matches.append(index)
+        else:
+            weights.append(activity_weight(activity, TYPICAL_DWELL_MIN.get(activity, 60.0)))
+            matches.append(None)
+    matched = sum(w for w, m in zip(weights, matches) if m is not None)
+    if not matched:
+        return 0.0
+    overlap = 2.0 * matched / (sum(weights) + sum(target_weights))
+    # Heaviest subsequence of matches whose target positions increase.
+    best = [0.0] * len(predicted)
+    for i, (weight, match) in enumerate(zip(weights, matches)):
+        if match is None:
+            continue
+        best[i] = weight + max(
+            (best[j] for j in range(i) if matches[j] is not None and matches[j] < match), default=0.0
+        )
+    order = max(best) / matched
+    return overlap**OVERLAP_POWER * (1.0 - ORDER_PENALTY * (1.0 - order))
+
+
 ACTIVITY_METRICS = {"lcs_f1": activity_reward, "meteor": meteor_reward}
 
 
@@ -363,10 +432,12 @@ def score_rollout(
     target_sequence = target.get("activity_sequence") or []
     matched = bool(config["rewards"].get("matched_denominator", False))
     components = {
-        # rewards.activity_metric: lcs_f1 (default) or meteor.
-        "activity": ACTIVITY_METRICS[config["rewards"].get("activity_metric", "lcs_f1")](
-            predicted_sequence, target_sequence
-        ),
+        # rewards.activity_metric: lcs_f1 (default), meteor or weighted_overlap.
+        "activity": weighted_overlap_reward(
+            predicted_sequence, target_sequence, [float(a.get("dwell_time_min") or 0) for a in target_spatial]
+        )
+        if config["rewards"].get("activity_metric") == "weighted_overlap"
+        else ACTIVITY_METRICS[config["rewards"].get("activity_metric", "lcs_f1")](predicted_sequence, target_sequence),
         "location": location_reward(predicted_sequence, target_sequence, predicted_spatial, target_spatial, matched),
         "dwell": dwell_reward(
             predicted_sequence,

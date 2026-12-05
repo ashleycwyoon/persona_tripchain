@@ -30,7 +30,7 @@ import numpy as np  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from tripchain.population_metrics import age_bucket, jsd, population_metrics  # noqa: E402
-from tripchain.rewards import lcs_pairs  # noqa: E402
+from tripchain.rewards import lcs_pairs, weighted_overlap_reward  # noqa: E402
 from tripchain.trip_modes import mode_preference_from_trips  # noqa: E402
 
 
@@ -146,6 +146,7 @@ def main() -> None:
 
     exact = []
     lcs_scores = []
+    overlap_scores = []
     location_hits = []
     dwell_errors = []
     mode_hits = []
@@ -160,6 +161,9 @@ def main() -> None:
         pairs = lcs_pairs(pseq, tseq)
         exact.append(pseq == tseq)
         lcs_scores.append(2 * len(pairs) / max(1, len(pseq) + len(tseq)))
+        overlap_scores.append(
+            weighted_overlap_reward(pseq, tseq, [float(a.get("dwell_time_min") or 0) for a in target["activities"]])
+        )
         pred_lengths.append(len(pseq))
         true_lengths.append(len(tseq))
         for pi, ti in pairs:
@@ -232,6 +236,7 @@ def main() -> None:
         "people_with_refined_decisions": decisions_replaced,
         "activity_sequence_exact_accuracy": float(np.mean(exact)) if exact else None,
         "activity_sequence_lcs_f1_mean": float(np.mean(lcs_scores)) if lcs_scores else None,
+        "activity_sequence_weighted_overlap_mean": float(np.mean(overlap_scores)) if overlap_scores else None,
         "location_dong_exact_on_lcs": float(np.mean(location_hits)) if location_hits else None,
         "dwell_median_absolute_error_min": float(np.median(dwell_errors)) if dwell_errors else None,
         "dwell_within_30_min": float(np.mean(np.asarray(dwell_errors) <= 30)) if dwell_errors else None,
