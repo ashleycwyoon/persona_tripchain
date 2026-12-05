@@ -441,43 +441,60 @@ def run_student2(args, cfg: dict[str, Any]) -> None:
                     float(inf["temperature"]),
                     float(inf["top_p"]),
                 )
-                for row, user, raw in zip(batch, users, raw_values):
-                    validator = lambda value, seq=row["activity_sequence"]: validate_student2(
-                        value, seq, location_whitelist
-                    )
+                validators = [
+                    (lambda value, seq=row["activity_sequence"]: validate_student2(value, seq, location_whitelist))
+                    for row in batch
+                ]
+                values: list[dict[str, Any] | None] = [None] * len(batch)
+                first_errors: list[Exception | None] = [None] * len(batch)
+                last_errors: list[Exception | None] = [None] * len(batch)
+
+                def accept(index: int, raw: str) -> None:
                     try:
                         value = clean_json(raw)
-                        validator(value)
-                    except Exception as first_error:
-                        # Resample the same prompt; persistent failures are left to
-                        # scripts/repair_student2_failures.py (Student1 then Student2).
-                        try:
-                            value = resample_valid(
-                                model,
-                                tokenizer,
-                                user,
-                                inf["student2_max_new_tokens"],
-                                int(inf.get("student2_resample_attempts", 4)),
-                                float(inf["temperature"]),
-                                float(inf["top_p"]),
-                                validator,
-                            )
-                        except Exception as final_error:
-                            append_jsonl(
-                                error_handle,
-                                {
-                                    "person_id": str(row["person_id"]),
-                                    "status": "error",
-                                    "error": f"{type(first_error).__name__}:{first_error}; resample:{final_error}",
-                                    "raw_output": raw[:4000],
-                                },
-                            )
-                            counts["error"] += 1
-                            progress.update(1)
-                            progress.set_postfix(ok=counts["ok"], error=counts["error"])
-                            continue
-                    append_jsonl(handle, student2_output_row(row, value, user))
-                    counts["ok"] += 1
+                        validators[index](value)
+                        values[index] = value
+                    except Exception as exc:
+                        first_errors[index] = first_errors[index] or exc
+                        last_errors[index] = exc
+
+                for index, raw in enumerate(raw_values):
+                    accept(index, raw)
+                # Resample the unchanged prompts of the failed rows together, as one batch per
+                # round; one prompt at a time left the GPU idle when many rows failed (temperature
+                # 1.0). Persistent failures are left to scripts/repair_student2_failures.py.
+                for _ in range(int(inf.get("student2_resample_attempts", 4))):
+                    failed = [index for index, value in enumerate(values) if value is None]
+                    if not failed:
+                        break
+                    for index, raw in zip(
+                        failed,
+                        generate_batch(
+                            model,
+                            tokenizer,
+                            [users[index] for index in failed],
+                            inf["student2_max_new_tokens"],
+                            float(inf["temperature"]),
+                            float(inf["top_p"]),
+                        ),
+                    ):
+                        accept(index, raw)
+                for index, (row, user, raw) in enumerate(zip(batch, users, raw_values)):
+                    if values[index] is None:
+                        append_jsonl(
+                            error_handle,
+                            {
+                                "person_id": str(row["person_id"]),
+                                "status": "error",
+                                "error": f"{type(first_errors[index]).__name__}:{first_errors[index]}; "
+                                f"resample:{last_errors[index]}",
+                                "raw_output": raw[:4000],
+                            },
+                        )
+                        counts["error"] += 1
+                    else:
+                        append_jsonl(handle, student2_output_row(row, values[index], user))
+                        counts["ok"] += 1
                     progress.update(1)
                     progress.set_postfix(ok=counts["ok"], error=counts["error"])
 
