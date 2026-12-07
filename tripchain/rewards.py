@@ -135,8 +135,8 @@ def activity_weight(activity: str, dwell_min: float) -> float:
 def weighted_overlap_reward(predicted: list[str], target: list[str], target_dwell_min: list[float]) -> float:
     """Activity overlap regardless of order, weighted by the target's own dwell, times an order penalty.
 
-    Activities are matched one to one by type; when the target has more of a type, the longest
-    target stays are matched first. A matched activity weighs what its target stay weighs, an
+    Activities are matched one to one by type; when the target has more of a type, its longest
+    stays are matched, in the order of the day. A matched activity weighs what its target stay weighs, an
     unmatched predicted one what its type typically weighs (TYPICAL_DWELL_MIN). With
     overlap = 2 x matched weight / (predicted weight + target weight) and order = the heaviest
     run of matches kept in target order / matched weight, the score is
@@ -147,9 +147,11 @@ def weighted_overlap_reward(predicted: list[str], target: list[str], target_dwel
     if not predicted or not target:
         return 0.0
     target_weights = [activity_weight(a, d) for a, d in zip(target, target_dwell_min)]
+    # Per type, the heaviest target stays are kept and paired with the predicted ones in day order.
     free: dict[str, list[int]] = {}
-    for index in sorted(range(len(target)), key=lambda i: -target_weights[i]):
-        free.setdefault(target[index], []).append(index)
+    for kind in set(target):
+        stays = sorted((i for i, a in enumerate(target) if a == kind), key=lambda i: -target_weights[i])
+        free[kind] = sorted(stays[: predicted.count(kind)])
     weights, matches = [], []
     for activity in predicted:
         if free.get(activity):

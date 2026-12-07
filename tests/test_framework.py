@@ -1429,3 +1429,6 @@ def test_weighted_overlap_matches_the_longest_stay_of_a_repeated_activity():
     assert first_long == pytest.approx(second_long)
     # Missing a 30-minute stay of two costs less than missing half of an equally split day.
     assert first_long > weighted_overlap_reward(one_work, target, [300, 165, 165, 400])
+    # A day that repeats an activity, with a longer later stay, still scores 1 against itself.
+    repeated = ["home", "work", "eat_out", "work", "home"]
+    assert weighted_overlap_reward(repeated, repeated, [360, 140, 35, 280, 475]) == pytest.approx(1.0)
