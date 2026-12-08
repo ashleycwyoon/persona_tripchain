@@ -12,6 +12,10 @@ averaged over each response. A response is ~240 tokens of mostly persona and
 reasoning text, while the decisions (activities, dwell numbers) are a few tokens;
 a ratio of the length-averaged log-probability hid large changes on those tokens,
 so the clip never engaged. `--ratio-level sequence` keeps the former objective.
+
+A record may carry `token_advantages` ([start, end, advantage] character spans of the
+answer, tripchain/token_credit.py): tokens overlapping a span use its advantage and the
+others the record's group_advantage (token ratios only).
 """
 
 from __future__ import annotations
@@ -81,6 +85,8 @@ def main() -> None:
     rows = [json.loads(line) for line in Path(args.updates).read_text(encoding="utf-8").splitlines() if line]
     if not rows:
         raise ValueError("no policy-update records")
+    if args.ratio_level == "sequence" and any(row.get("token_advantages") for row in rows):
+        raise ValueError("token_advantages need --ratio-level token")
     tokenizer = AutoTokenizer.from_pretrained(args.adapter)
     if tokenizer.pad_token is None:
         tokenizer.pad_token = tokenizer.eos_token
@@ -117,14 +123,30 @@ def main() -> None:
             prompt = tokenizer.apply_chat_template([user], tokenize=False, add_generation_prompt=True)
             full = tokenizer.apply_chat_template([user, assistant], tokenize=False, add_generation_prompt=False)
             prompt_ids = tokenizer(prompt, add_special_tokens=False)["input_ids"]
-            input_ids = tokenizer(full, add_special_tokens=False, truncation=True, max_length=args.max_length)[
-                "input_ids"
-            ]
+            encoded = tokenizer(
+                full,
+                add_special_tokens=False,
+                truncation=True,
+                max_length=args.max_length,
+                return_offsets_mapping=True,
+            )
+            input_ids = encoded["input_ids"]
             labels = [-100] * min(len(prompt_ids), len(input_ids)) + input_ids[len(prompt_ids) :]
+            advantages = [float(row["group_advantage"])] * len(input_ids)
+            if row.get("token_advantages"):
+                # The answer text sits verbatim at the end of the chat-formatted conversation.
+                origin = full.rindex(assistant["content"])
+                for index, (start, end) in enumerate(encoded["offset_mapping"]):
+                    if index < len(prompt_ids):
+                        continue
+                    for span_start, span_end, value in row["token_advantages"]:
+                        if start < origin + span_end and end > origin + span_start:
+                            advantages[index] = float(value)
+                            break
             return {
                 "input_ids": torch.tensor(input_ids),
                 "labels": torch.tensor(labels),
-                "advantage": torch.tensor(float(row["group_advantage"]), dtype=torch.float32),
+                "advantage": torch.tensor(advantages, dtype=torch.float32),
             }
 
     def collate(items):
@@ -133,7 +155,7 @@ def main() -> None:
                 [item["input_ids"] for item in items], batch_first=True, padding_value=tokenizer.pad_token_id
             ),
             "labels": pad_sequence([item["labels"] for item in items], batch_first=True, padding_value=-100),
-            "advantage": torch.stack([item["advantage"] for item in items]),
+            "advantage": pad_sequence([item["advantage"] for item in items], batch_first=True, padding_value=0.0),
         }
 
     def token_logp(model, input_ids, labels):
@@ -154,27 +176,31 @@ def main() -> None:
         mask = targets.ne(-100)
         safe_targets = targets.masked_fill(~mask, 0)
         picked = logits.gather(-1, safe_targets.unsqueeze(-1)).squeeze(-1).float()
-        return picked - torch.logsumexp(logits.float(), dim=-1), mask
+        # Position j scores token start + 1 + j.
+        return picked - torch.logsumexp(logits.float(), dim=-1), mask, start
 
     def response_mean(values, mask):
         return (values * mask).sum(-1) / mask.sum(-1).clamp_min(1)
 
     class GroupRelativeTrainer(Trainer):
         def compute_loss(self, model, inputs, return_outputs=False, **kwargs):
-            advantages = inputs.pop("advantage").to(model.device)
-            current, mask = token_logp(model, inputs["input_ids"], inputs["labels"])
+            token_advantages = inputs.pop("advantage")
+            current, mask, start = token_logp(model, inputs["input_ids"], inputs["labels"])
             with torch.no_grad():
-                old, _ = token_logp(reference, inputs["input_ids"], inputs["labels"])
+                old, _, _ = token_logp(reference, inputs["input_ids"], inputs["labels"])
             old = old.to(current.device)
             mask = mask.to(current.device)
+            # The advantage of each scored token (one value per answer without token_advantages).
+            advantages = token_advantages[:, start + 1 :].to(current.device)
             if args.ratio_level == "sequence":
                 current, old = response_mean(current, mask), response_mean(old, mask)
                 mask = torch.ones_like(current, dtype=torch.bool)
                 current, old, mask = current[:, None], old[:, None], mask[:, None]
+                advantages = token_advantages[:, :1].to(current.device)
             log_ratio = (current - old).clamp(-10, 10)
             ratio = log_ratio.exp()
             clipped = ratio.clamp(1 - args.clip_range, 1 + args.clip_range)
-            surrogate = torch.minimum(ratio * advantages[:, None], clipped * advantages[:, None])
+            surrogate = torch.minimum(ratio * advantages, clipped * advantages)
             per_token = -surrogate + args.reference_penalty * log_ratio.square()
             loss = response_mean(per_token, mask).mean()
             self._ratio_log.append(log_ratio.detach()[mask].float().cpu())
@@ -248,6 +274,7 @@ def main() -> None:
                     raise RuntimeError(f"{updates}: rows differ from --updates")
                 for row, new in zip(rows, fresh):
                     row["group_advantage"] = new["group_advantage"]
+                    row["token_advantages"] = new.get("token_advantages")
                 print(f"step {step}: advantages refreshed from {updates}", flush=True)
 
         trainer.add_callback(RefreshAdvantages())

@@ -773,7 +773,7 @@ def test_pooled_advantages_keep_between_group_magnitudes():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
 
-    clear, tie, three = module.pooled_advantages([[0.0, 4.0], [1.0, 1.1], [0.0, 1.0, 2.0]])
+    (clear, tie, three), _ = module.pooled_advantages([[0.0, 4.0], [1.0, 1.1], [0.0, 1.0, 2.0]])
     # Centered within each group, so every group sums to zero.
     assert sum(clear) == pytest.approx(0.0) and sum(three) == pytest.approx(0.0)
     # A per-group z-score would give the near-tie group +/-1 like the clear one.
@@ -781,7 +781,7 @@ def test_pooled_advantages_keep_between_group_magnitudes():
     flat = clear + tie + three
     assert math.sqrt(sum(value * value for value in flat) / len(flat)) == pytest.approx(1.0)
     # All-equal returns: zero std falls back to 1.0 instead of dividing by zero.
-    assert module.pooled_advantages([[2.0, 2.0], [5.0, 5.0]]) == [[0.0, 0.0], [0.0, 0.0]]
+    assert module.pooled_advantages([[2.0, 2.0], [5.0, 5.0]])[0] == [[0.0, 0.0], [0.0, 0.0]]
 
 
 def test_trace_output_order_follows_the_configured_profile():
@@ -1541,3 +1541,28 @@ def test_a_day_may_start_away_from_home_and_a_home_day_needs_no_time():
     assert night["final_trip_chain"]["activities"][0]["end_min"] == 300
     home = day(["home"], [{}])
     assert home["feasible"] is True and home["final_trip_chain"]["day_end_min"] == 1440
+
+
+def test_student2_spans_cover_each_variable_value():
+    from tripchain.token_credit import compact, student2_spans
+
+    place = {"scope": "seoul", "administrative_dong_name": "Sajik-dong", "gu": "Jongno-gu"}
+    answer = {
+        "reasoning2": "leaves at 07:30",
+        "location_dwell_by_activity": [
+            {"activity_index": 0, "location": place, "depart": "07:30"},
+            {"activity_index": 1, "location": place, "dwell_time_min": 540},
+            {"activity_index": 2, "location": place},
+        ],
+        "trip_modes": ["subway", "walk"],
+    }
+    text = compact(answer)
+    spans = student2_spans(answer)
+    pick = lambda name: [text[start:end] for start, end in spans[name]]
+    assert pick("depart") == ['"07:30"']
+    assert pick("dwell") == ["540"]
+    assert pick("location") == [compact(place)] * 3
+    assert pick("mode") == ['"subway"', '"walk"']
+    # In the dwell format the first dwell is the departure.
+    old = {**answer, "location_dwell_by_activity": [{"activity_index": 0, "location": place, "dwell_time_min": 270}]}
+    assert [compact(old)[a:b] for a, b in student2_spans(old)["depart"]] == ["270"]

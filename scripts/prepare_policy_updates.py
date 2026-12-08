@@ -122,6 +122,7 @@ from tripchain.distribution_reward import (  # noqa: E402
 )
 from tripchain.rewards import score_rollout  # noqa: E402
 from tripchain.stay_times import with_dwell  # noqa: E402
+from tripchain.token_credit import VARIABLES, student2_spans  # noqa: E402
 
 # Rollout status without a realized schedule (a destination outside the POI catalog).
 UNJUDGED = "outside_poi_coverage"
@@ -141,8 +142,12 @@ def centered(values: list[float]) -> list[float]:
     return [value - mean for value in values]
 
 
-def pooled_advantages(groups: list[list[float]], offsets: list[list[float]] | None = None) -> list[list[float]]:
-    """Center each group, add the uncentered offsets, then scale all groups by one shared std."""
+def pooled_advantages(
+    groups: list[list[float]], offsets: list[list[float]] | None = None
+) -> tuple[list[list[float]], float]:
+    """Center each group, add the uncentered offsets, then scale all groups by one shared std.
+
+    Returns the advantages and that std."""
     centered_groups = [centered(values) for values in groups]
     if offsets is not None:
         centered_groups = [
@@ -150,7 +155,7 @@ def pooled_advantages(groups: list[list[float]], offsets: list[list[float]] | No
         ]
     flat = [value for values in centered_groups for value in values]
     scale = (math.sqrt(sum(value * value for value in flat) / len(flat)) if flat else 0.0) or 1.0
-    return [[value / scale for value in values] for values in centered_groups]
+    return [[value / scale for value in values] for values in centered_groups], scale
 
 
 def realized_term(row: dict, weights: dict) -> float:
@@ -174,6 +179,38 @@ def neutral_returns(rows: list[dict], rewards_config: dict | None) -> list[tuple
     return [
         (student1 - gamma**2 * realized_term(row, weights), student2 - gamma * realized_term(row, weights))
         for row, (student1, student2) in zip(rows, returns)
+    ]
+
+
+def variable_parts(rows: list[dict], rewards_config: dict) -> list[dict[str, float]]:
+    """Student2's return of each row split by variable (tripchain/token_credit.py), centered in
+    the group, plus its distribution parts, which are centered per demographic cell already.
+
+    Each variable also gets the realized term, which all of them produce together; as in
+    neutral_returns, it is left out of a group that has an unjudged rollout."""
+    weights, gamma = rewards_config["weights"], float(rewards_config["future_discount"])
+    judged = not any(row.get("status") == UNJUDGED for row in rows)
+    mode = "trip_mode" if "trip_mode" in weights else "mode_preference"
+    raw = []
+    for row in rows:
+        components = row["rewards"]["components"]
+        own = lambda name: float(weights.get(name, 0.0)) * float(components.get(name, 0.0))
+        realized = gamma * realized_term(row, weights) if judged else 0.0
+        raw.append(
+            {
+                "depart": own("first_departure") + realized,
+                "dwell": own("dwell") + realized,
+                "location": own("location") + realized,
+                "mode": own(mode) + realized,
+            }
+        )
+    means = {name: sum(parts[name] for parts in raw) / len(raw) for name in VARIABLES}
+    return [
+        {
+            name: parts[name] - means[name] + (row["rewards"].get("distribution_parts") or {}).get(name, 0.0)
+            for name in VARIABLES
+        }
+        for row, parts in zip(rows, raw)
     ]
 
 
@@ -448,6 +485,15 @@ def distribution_terms(
 
 
 STUDENT2_TERMS = ("trip_mode", "first_departure", "trip_distance", "work_schedule", "activity_start", "activity_dwell")
+# The Student2 variable (tripchain/token_credit.py) whose values each distribution term scores.
+TERM_VARIABLE = {
+    "trip_mode": "mode",
+    "first_departure": "depart",
+    "trip_distance": "location",
+    "work_schedule": "dwell",
+    "activity_start": "dwell",
+    "activity_dwell": "dwell",
+}
 
 
 def add_distribution_rewards(
@@ -486,6 +532,11 @@ def add_distribution_rewards(
                 [weights[name] * terms[name][index] for name in STUDENT2_TERMS if weights[name] or name == "trip_mode"]
             ),
         }
+        # The same Student2 terms by the variable that decides them (rewards.student2_credit).
+        parts = dict.fromkeys(VARIABLES, 0.0)
+        for name in STUDENT2_TERMS:
+            parts[TERM_VARIABLE[name]] += weights[name] * terms[name][index]
+        row["rewards"]["distribution_parts"] = parts
 
     def cell(row: dict) -> tuple[str, str, str]:
         values = cell_values(row["decision_trace"]["student1"]["input"]["demographics"])
@@ -500,6 +551,14 @@ def add_distribution_rewards(
         for row in rows:
             total = totals[cell(row)]
             row["rewards"]["distribution_returns"][student] -= total[0] / total[1]
+    for variable in VARIABLES:
+        sums: dict[tuple, list[float]] = defaultdict(lambda: [0.0, 0.0])
+        for row in rows:
+            sums[cell(row)][0] += row["rewards"]["distribution_parts"][variable]
+            sums[cell(row)][1] += 1.0
+        for row in rows:
+            total = sums[cell(row)]
+            row["rewards"]["distribution_parts"][variable] -= total[0] / total[1]
     return {
         "distribution_baseline": "demographic_cell",
         "distribution_balanced_smoothing": bool(settings.get("balanced_smoothing", False)),
@@ -662,17 +721,29 @@ def main() -> None:
             (person_id, branch_rows, means, [population_term(rows[0], "student1") for rows in branch_rows])
         )
 
+    # rewards.student2_credit: answer (default) trains every token of a Student2 answer with its
+    # advantage; per_variable trains each value with its variable's (tripchain/token_credit.py).
+    credit = config["rewards"].get("student2_credit", "answer")
+    if credit not in ("answer", "per_variable"):
+        raise SystemExit(f"unknown rewards.student2_credit: {credit}")
     try:
-        student2_advantages = pooled_advantages(
+        student2_advantages, student2_scale = pooled_advantages(
             [returns for _, _, returns, _ in student2_groups], [terms for _, _, _, terms in student2_groups]
         )
         for (person_id, rows, returns, terms), group_advantages in zip(student2_groups, student2_advantages):
-            for row, value, term, advantage in zip(rows, returns, terms, group_advantages):
-                record = update_record(person_id, row, "student2", value + term, advantage)
+            parts = variable_parts(rows, config["rewards"]) if credit == "per_variable" else [None] * len(rows)
+            for row, value, term, advantage, part in zip(rows, returns, terms, group_advantages, parts):
+                extra = {}
+                if part is not None:
+                    spans = student2_spans(row["decision_trace"]["student2"]["output"])
+                    extra["token_advantages"] = [
+                        [start, end, part[name] / student2_scale] for name in VARIABLES for start, end in spans[name]
+                    ]
+                record = update_record(person_id, row, "student2", value + term, advantage, **extra)
                 handles["student2"].write(json.dumps(record, ensure_ascii=False) + "\n")
                 counts["student2"] += 1
 
-        student1_advantages = pooled_advantages(
+        student1_advantages, _ = pooled_advantages(
             [means for _, _, means, _ in student1_groups], [terms for _, _, _, terms in student1_groups]
         )
         for (person_id, branch_rows, means, terms), group_advantages in zip(student1_groups, student1_advantages):
