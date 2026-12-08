@@ -5,7 +5,7 @@
 # candidates at temperature 0.7, and days that may start away from home.
 # Steps: train candidates (2 Student1 seeds x 2 Student2 samples) -> extra candidates (TRIES=3) ->
 # Student1 distribution weights measured again for individual : distribution = 50 : 50 -> GRPO of both
-# Students from the SFT adapters. Validation is run separately.
+# Students from the SFT adapters -> validation (new Student1 + new Student2), compared with timedist.
 # Every step leaves v3/dep/state/<name>.done; re-running skips finished steps.
 # Usage: bash scripts/run_v3_dep.sh
 # Needs GPUs 0 and 1 and GraphHopper. Environment: PYTHON, DATA_HOME, OUTPUT_HOME, HF_HUB_CACHE.
@@ -16,8 +16,9 @@ PY="${PYTHON:-python}"
 RUNS="${OUTPUT_HOME:-$HOME/outputs}/tripchain_1030"; DATA="${DATA_HOME:-$HOME/data}/tripchain_1030"
 V3="$RUNS/v3"; OUT="$V3/dep"; CANDS="$OUT/grpo_train"; EXTRA_DIR="$OUT/grpo_train_extra"
 BASE_CFG=configs/framework_grpo_train_v3dep.yaml; TRAIN_CFG="$OUT/train_config.yaml"; CFG=configs/framework_v3dep_validation.yaml
-N_TRAIN=18574
+N=2653; N_TRAIN=18574; GT=$DATA/processed_v3/validation/ground_truth_tripmode.jsonl
 SFT1="$RUNS/runs/student1_v3_sft/final"; SFT2="$RUNS/runs/student2_v3dep_sft/final"
+A1="$OUT/grpo/student1/final"; A2="$OUT/grpo/student2/final"
 STATE="$OUT/state"; LOGS="$OUT/logs"; LOCK="$V3/.rollout.lock"
 rm -f "$STATE/FAILED"; mkdir -p "$STATE" "$LOGS" "$OUT/updates" "$OUT/analysis" "$CANDS"
 export INFERENCE_CPU_THREADS="${INFERENCE_CPU_THREADS:-4}" PYTHONUNBUFFERED=1
@@ -88,6 +89,24 @@ step grpo_student1 grpo student1 1 "$SFT1"
 wait "$S2"
 [ -e "$STATE/grpo_student2.done" ] || return 1
 
+# 4. Validation at temperature 0.7.
+D="$OUT/new_s1_new_s2"; mkdir -p "$D"
+step val_s1 $PY scripts/run_student_inference_2gpu.py student1 --config "$CFG" --gpus 0,1 --batch-size 32 \
+  --limit "$N" --seed 42 --output "$D/student1.jsonl" --resume --adapter "$A1"
+step val_s2 $PY scripts/run_student_inference_2gpu.py student2 --config "$CFG" --gpus 0,1 --batch-size 32 \
+  --limit "$N" --seed 42 --student1-input "$D/student1.jsonl" --output "$D/student2.jsonl" --resume --adapter "$A2"
+step val_repair $PY scripts/repair_student2_failures.py --config "$CFG" --student1 "$D/student1.jsonl" \
+  --student2 "$D/student2.jsonl" --student1-adapter "$A1" --student2-adapter "$A2" --seed 42 --gpu 0
+step val_roll flock "$LOCK" $PY scripts/run_rollouts_parallel.py --config "$CFG" --student1 "$D/student1.jsonl" \
+  --student2 "$D/student2.jsonl" --output "$D/rollouts_initial.jsonl" --limit "$N" --workers 16 \
+  --rollout-id post_rl_v3_dep --resume
+step val_refine flock "$LOCK" $PY scripts/refine_infeasible.py --config "$CFG" \
+  --input "$D/rollouts_initial.jsonl" --output "$D/rollouts.jsonl" --student1-adapter "$A1" --student2-adapter "$A2" \
+  --level1-attempts 1 --workers 4 --gpus 0,1
+step val_eval $PY scripts/evaluate_population.py --ground-truth "$GT" --student1 "$D/student1.jsonl" \
+  --student2 "$D/student2.jsonl" --rollouts "$D/rollouts.jsonl" --output-dir "$OUT/analysis/new_s1_new_s2" --limit $N
+step boot_timedist $PY scripts/bootstrap_pair.py --truth "$GT" --a "$V3/timedist/new_s1_new_s2/rollouts.jsonl" \
+  --b "$D/rollouts.jsonl" --labels "timedist,dep" --workers 8 --output "$OUT/analysis/bootstrap_timedist_vs_dep.json"
 echo "v3 dep finished ($(date))"
 }
 main "$@"; exit $?
