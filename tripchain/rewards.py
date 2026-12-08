@@ -19,6 +19,8 @@ from __future__ import annotations
 import math
 from typing import Any
 
+from .stay_times import DAY_ORIGIN_HOUR, with_dwell
+
 
 def lcs_pairs(left: list[str], right: list[str]) -> list[tuple[int, int]]:
     """Index pairs of one longest common activity subsequence.
@@ -428,7 +430,10 @@ def score_rollout(
     the activity reward plus Student2's local reward one step discounted and the
     realized outcome two steps discounted.
     """
-    predicted_spatial = policy.get("location_dwell_by_activity") or []
+    predicted_spatial = with_dwell(
+        policy.get("location_dwell_by_activity") or [],
+        float(config.get("scheduling", {}).get("day_origin_hour", DAY_ORIGIN_HOUR)),
+    )
     target_spatial = target.get("activities") or target.get("location_dwell_by_activity") or []
     predicted_sequence = policy.get("activity_sequence") or []
     target_sequence = target.get("activity_sequence") or []

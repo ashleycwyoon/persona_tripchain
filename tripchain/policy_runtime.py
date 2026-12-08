@@ -14,6 +14,7 @@ from .inference import (
     validate_student1,
     validate_student2,
 )
+from . import stay_times
 from .residence import validate_residence_demographics
 
 
@@ -23,6 +24,7 @@ class StudentPolicyPair:
     def __init__(self, config: dict[str, Any]):
         paths, inference = config["paths"], config["inference"]
         self.config = inference
+        self.times = stay_times.time_format(config)
         self.student1, self.tokenizer1 = load_model(
             resolve(paths["student1_adapter"]),
             inference["base_model"],
@@ -91,7 +93,7 @@ class StudentPolicyPair:
         user: dict[str, Any] = build_student2_user(record)
         if environment is not None:
             user["refinement_feedback"] = self._feedback(environment, "lv2_student2")
-        validator = lambda value: validate_student2(value, record["activity_sequence"], self.whitelist)
+        validator = lambda value: validate_student2(value, record["activity_sequence"], self.whitelist, self.times)
         value = self._generate(
             self.student2,
             self.tokenizer2,

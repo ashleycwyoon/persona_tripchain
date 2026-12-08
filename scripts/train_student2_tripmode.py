@@ -21,6 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from tripchain.inference import MODE_LABELS  # noqa: E402
 from tripchain.paths import expand_config  # noqa: E402
+from tripchain.stay_times import check_times, time_keys  # noqa: E402
 
 USER_KEYS = {
     "demographics",
@@ -35,7 +36,7 @@ PERSONA_BUNDLE_KEYS = {
     "persona",
     "hobbies_and_interests_list",
 }
-SPATIAL_ACTIVITY_KEYS = {"activity_index", "location", "dwell_time_min"}
+SPATIAL_ACTIVITY_KEYS = {"activity_index", "location"}
 SEOUL_LOCATION_KEYS = {"scope", "administrative_dong_name", "gu"}
 EXTERNAL_LOCATION_KEYS = {"scope", "sido", "sigungu"}
 
@@ -45,7 +46,7 @@ def _resolve(path: str | Path) -> Path:
     return path if path.is_absolute() else ROOT / path
 
 
-def validate_row(row: dict, source: Path, line_number: int) -> None:
+def validate_row(row: dict, source: Path, line_number: int, time_format: str = "dwell") -> None:
     messages = row.get("messages")
     if not isinstance(messages, list) or [item.get("role") for item in messages] != [
         "user",
@@ -74,7 +75,7 @@ def validate_row(row: dict, source: Path, line_number: int) -> None:
     if not isinstance(spatial, list) or len(spatial) != len(user["activity_sequence"]):
         raise ValueError(f"{source}:{line_number}: spatial/activity sequence length mismatch")
     for index, activity in enumerate(spatial):
-        if not isinstance(activity, dict) or set(activity) != SPATIAL_ACTIVITY_KEYS:
+        if not isinstance(activity, dict) or set(activity) != SPATIAL_ACTIVITY_KEYS | time_keys(index, len(spatial), time_format):
             raise ValueError(f"{source}:{line_number}: invalid spatial target at index {index}")
         if activity["activity_index"] != index:
             raise ValueError(f"{source}:{line_number}: non-contiguous activity_index")
@@ -94,8 +95,10 @@ def validate_row(row: dict, source: Path, line_number: int) -> None:
                 raise ValueError(f"{source}:{line_number}: invalid external location at index {index}")
         else:
             raise ValueError(f"{source}:{line_number}: invalid location scope at index {index}")
-        if not isinstance(activity["dwell_time_min"], int) or activity["dwell_time_min"] < 0:
-            raise ValueError(f"{source}:{line_number}: invalid dwell_time_min at index {index}")
+    try:
+        check_times(spatial, time_format)
+    except ValueError as error:
+        raise ValueError(f"{source}:{line_number}: {error}") from error
     trip_modes = target["trip_modes"]
     if not isinstance(trip_modes, list) or len(trip_modes) != len(user["activity_sequence"]) - 1:
         raise ValueError(f"{source}:{line_number}: trip_modes must name one mode per trip")
@@ -105,13 +108,13 @@ def validate_row(row: dict, source: Path, line_number: int) -> None:
         raise ValueError(f"{source}:{line_number}: empty reasoning2")
 
 
-def validate_jsonl(path: Path) -> int:
+def validate_jsonl(path: Path, time_format: str = "dwell") -> int:
     count = 0
     with path.open(encoding="utf-8") as handle:
         for line_number, line in enumerate(handle, 1):
             if not line.strip():
                 continue
-            validate_row(json.loads(line), path, line_number)
+            validate_row(json.loads(line), path, line_number, time_format)
             count += 1
     if count == 0:
         raise ValueError(f"{path}: empty dataset")
@@ -133,8 +136,10 @@ def main() -> None:
     distributed = world_size > 1
     train_path = _resolve(cfg["data"]["train"])
     validation_path = _resolve(cfg["data"]["validation"])
-    train_count = validate_jsonl(train_path)
-    validation_count = validate_jsonl(validation_path)
+    # data.student2_time_format: the stay times of the targets (tripchain/stay_times.py).
+    times = cfg["data"].get("student2_time_format", "dwell")
+    train_count = validate_jsonl(train_path, times)
+    validation_count = validate_jsonl(validation_path, times)
     print(f"[data] train={train_count:,} validation={validation_count:,}")
 
     if not distributed:

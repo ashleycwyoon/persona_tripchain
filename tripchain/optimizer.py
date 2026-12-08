@@ -18,6 +18,7 @@ from typing import Any
 
 from .graphhopper import GraphHopperClient
 from .scheduling import schedule_activity
+from .stay_times import DAY_ORIGIN_HOUR, with_dwell
 from .trip_modes import ROUTING, mode_preference_from_trips
 
 
@@ -224,18 +225,21 @@ def optimize_chain(
         for node in layers[0]
     ]
     sequence = record["activity_sequence"]
-    spatial = record["location_dwell_by_activity"]
+    spatial = with_dwell(record["location_dwell_by_activity"], float(scheduling.get("day_origin_hour", DAY_ORIGIN_HOUR)))
     leg_route_cache: dict[tuple[int, str, str, str], list[dict[str, Any]]] = {}
 
     for index, activity_type in enumerate(sequence):
         next_states: list[State] = []
-        dwell = float(spatial[index]["dwell_time_min"])
+        dwell = spatial[index].get("dwell_time_min")
+        if dwell is None and not (final_home_residual and index == len(sequence) - 1):
+            raise ValueError(f"stay {index} has no time; a last stay without one needs final_home_residual")
         for state in states:
             if index == len(sequence) - 1:
                 stats["terminal_attempts"] += 1
-            planned = dwell
             if final_home_residual and index == len(sequence) - 1:
                 planned = max(0.0, day_minutes - state.arrival_min)
+            else:
+                planned = float(dwell)
             timing = schedule_activity(activity_type, state.arrival_min, planned)
             scheduled = copy.deepcopy(state)
             scheduled.waiting_min += timing["waiting_min"]

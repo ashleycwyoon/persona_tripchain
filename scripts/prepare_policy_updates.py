@@ -121,6 +121,7 @@ from tripchain.distribution_reward import (  # noqa: E402
     work_schedule_rewards,
 )
 from tripchain.rewards import score_rollout  # noqa: E402
+from tripchain.stay_times import with_dwell  # noqa: E402
 
 # Rollout status without a realized schedule (a destination outside the POI catalog).
 UNJUDGED = "outside_poi_coverage"
@@ -193,6 +194,7 @@ def distribution_terms(
     in one group, the whole population, instead of its cells (the activity type, the first
     activity and the distance band stay)."""
     settings = config["rewards"]["distribution"]
+    origin = float(config["scheduling"]["day_origin_hour"])
     sequence_levels = LEVELS[3:] if population else LEVELS
     mode_levels = MODE_DISTANCE_POPULATION if population else MODE_DISTANCE_LEVELS
     activity_levels = ACTIVITY_LAYERS["population"] if population else DISTANCE_LEVELS
@@ -291,7 +293,7 @@ def distribution_terms(
         departure_rewards = layered(
             build_departure_rewards,
             DEMOGRAPHIC_LAYERS,
-            [generated_departure(row) for row in rows],
+            [generated_departure(row, origin) for row in rows],
             departure_truth,
             float(settings.get("prior_strength", 20.0)),
             float(settings.get("clip", 3.0)),
@@ -334,7 +336,6 @@ def distribution_terms(
             activity_levels,
             counted,
         )
-    origin = float(config["scheduling"]["day_origin_hour"])
 
     work_weight = float(settings.get("work_schedule", 0.0))
     work_rewards = [0.0] * len(rows)
@@ -413,7 +414,7 @@ def distribution_terms(
             student1 = row["decision_trace"]["student1"]
             policy = row["decision_trace"]["environment"].get("policy_output") or {}
             sequence = policy.get("activity_sequence") or student1["output"]["activity_sequence"]
-            spatial = policy.get("location_dwell_by_activity") or []
+            spatial = with_dwell(policy.get("location_dwell_by_activity") or [], origin)
             generated_dwell.append(
                 (
                     student1["input"]["demographics"],
@@ -521,15 +522,15 @@ def generated_work_schedule(row: dict, day_origin_hour: float) -> tuple[dict, st
     return (row["decision_trace"]["student1"]["input"]["demographics"], value) if value else None
 
 
-def generated_departure(row: dict) -> tuple[dict, str, str] | None:
+def generated_departure(row: dict, day_origin_hour: float) -> tuple[dict, str, str] | None:
     """(demographics, first out-of-home activity, departure hour) of one rollout.
 
-    The day starts at home at the day origin, so Student2's first home dwell is
-    the departure time (the realized schedule keeps it unchanged)."""
+    The day starts at home at the day origin, so Student2's first stay (its first dwell,
+    or its departure time) fixes the departure (the realized schedule keeps it unchanged)."""
     student1 = row["decision_trace"]["student1"]
     policy = row["decision_trace"]["environment"].get("policy_output") or {}
     sequence = policy.get("activity_sequence") or student1["output"]["activity_sequence"]
-    spatial = policy.get("location_dwell_by_activity") or []
+    spatial = with_dwell(policy.get("location_dwell_by_activity") or [], day_origin_hour)
     if len(sequence) < 2 or not spatial:
         return None
     return (

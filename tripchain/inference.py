@@ -20,6 +20,7 @@ from tqdm.auto import tqdm
 
 from .common import append_jsonl, clean_json, completed_ids, load_config, read_jsonl, resolve
 from .residence import validate_residence_demographics
+from . import stay_times
 
 
 PERSONA_FIELDS = {"professional_persona", "family_persona", "persona", "hobbies_and_interests_list"}
@@ -125,9 +126,13 @@ def validate_student1(value: dict[str, Any]) -> None:
 
 
 def validate_student2(
-    value: dict[str, Any], activity_sequence: list[str], whitelist: dict[str, Any] | None = None
+    value: dict[str, Any],
+    activity_sequence: list[str],
+    whitelist: dict[str, Any] | None = None,
+    time_format: str = "dwell",
 ) -> None:
-    """Raise ValueError unless `value` is a well-formed Student2 answer for this sequence."""
+    """Raise ValueError unless `value` is a well-formed Student2 answer for this sequence
+    (stay times in `time_format`, tripchain/stay_times.py)."""
     # Two schemas: a person-level mode ranking, or one main mode per trip
     # (output_order reason_first_tripmode; trip i goes from activity i to i+1).
     mode_key = "trip_modes" if "trip_modes" in value else "mode_preference"
@@ -138,7 +143,7 @@ def validate_student2(
     if not isinstance(activities, list) or len(activities) != len(activity_sequence):
         raise ValueError("activity/location length mismatch")
     for index, activity in enumerate(activities):
-        if set(activity) != {"activity_index", "location", "dwell_time_min"}:
+        if set(activity) != {"activity_index", "location"} | stay_times.time_keys(index, len(activities), time_format):
             raise ValueError(f"invalid spatial keys at {index}")
         if activity["activity_index"] != index:
             raise ValueError(f"non-contiguous activity_index at {index}")
@@ -162,8 +167,7 @@ def validate_student2(
                 raise ValueError(f"external location is outside codebook whitelist at {index}: {sido}|{sigungu}")
         else:
             raise ValueError(f"invalid location schema at {index}: {sorted(keys)}")
-        if not isinstance(activity["dwell_time_min"], int) or activity["dwell_time_min"] < 0:
-            raise ValueError(f"invalid dwell_time_min at {index}")
+    stay_times.check_times(activities, time_format)
     if mode_key == "trip_modes":
         trip_modes = value["trip_modes"]
         if not isinstance(trip_modes, list) or len(trip_modes) != len(activity_sequence) - 1:
@@ -417,6 +421,7 @@ def run_student2(args, cfg: dict[str, Any]) -> None:
         return
     model, tokenizer = load_model(resolve(paths["student2_adapter"]), inf["base_model"], Path(paths["model_cache"]))
     location_whitelist = load_location_whitelist(paths["location_whitelist"])
+    times = stay_times.time_format(cfg)
     error_output = output.with_name(output.name + ".errors.jsonl")
     initial = len(source) - len(pending)
     counts = {"ok": 0, "error": 0}
@@ -442,7 +447,7 @@ def run_student2(args, cfg: dict[str, Any]) -> None:
                     float(inf["top_p"]),
                 )
                 validators = [
-                    (lambda value, seq=row["activity_sequence"]: validate_student2(value, seq, location_whitelist))
+                    (lambda value, seq=row["activity_sequence"]: validate_student2(value, seq, location_whitelist, times))
                     for row in batch
                 ]
                 values: list[dict[str, Any] | None] = [None] * len(batch)

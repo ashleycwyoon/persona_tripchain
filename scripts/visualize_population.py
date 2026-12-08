@@ -45,6 +45,7 @@ sys.path.insert(0, str(ROOT))
 
 from tripchain.common import load_config, rows_by_id  # noqa: E402
 from tripchain.paths import DATA_ROOT  # noqa: E402
+from tripchain.stay_times import with_dwell  # noqa: E402
 from tripchain.trip_modes import mode_preference_from_trips  # noqa: E402
 
 DAY = 1440
@@ -119,7 +120,7 @@ def model_person(row: dict) -> dict:
     trace = row["decision_trace"]
     s1, s2 = trace["student1"]["output"], trace["student2"]["output"]
     seq = s1["activity_sequence"]
-    ldw = s2["location_dwell_by_activity"]
+    ldw = with_dwell(s2["location_dwell_by_activity"])
     dwell = [(seq[i] if i < len(seq) else "?", float(item.get("dwell_time_min") or 0)) for i, item in enumerate(ldw)]
     chain = (trace.get("environment") or {}).get("final_trip_chain")
     executed = None

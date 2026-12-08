@@ -31,6 +31,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from tripchain.population_metrics import age_bucket, jsd, population_metrics  # noqa: E402
 from tripchain.rewards import lcs_pairs, weighted_overlap_reward  # noqa: E402
+from tripchain.stay_times import with_dwell  # noqa: E402
 from tripchain.trip_modes import mode_preference_from_trips  # noqa: E402
 
 
@@ -166,13 +167,16 @@ def main() -> None:
         )
         pred_lengths.append(len(pseq))
         true_lengths.append(len(tseq))
+        spatial = with_dwell(p2["location_dwell_by_activity"])
         for pi, ti in pairs:
-            if pi >= len(p2["location_dwell_by_activity"]) or ti >= len(target["activities"]):
+            if pi >= len(spatial) or ti >= len(target["activities"]):
                 continue
-            pred_item = p2["location_dwell_by_activity"][pi]
+            pred_item = spatial[pi]
             true_item = target["activities"][ti]
             location_hits.append(location_key(pred_item["location"]) == location_key(true_item["location"]))
-            dwell_errors.append(abs(float(pred_item["dwell_time_min"]) - float(true_item["dwell_time_min"])))
+            # The last stay of a day is the rest of the day, not a predicted dwell.
+            if pi < len(spatial) - 1 and ti < len(target["activities"]) - 1:
+                dwell_errors.append(abs(float(pred_item["dwell_time_min"]) - float(true_item["dwell_time_min"])))
         # Per-trip main modes (when Student2 names them): trip i arrives at activity i+1.
         if "trip_modes" in p2 and "trip_modes" in target:
             pred_trip_modes.update(p2["trip_modes"])

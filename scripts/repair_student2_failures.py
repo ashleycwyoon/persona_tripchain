@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from tripchain.common import append_jsonl, load_config, read_jsonl, resolve  # noqa: E402
+from tripchain.stay_times import time_format  # noqa: E402
 from tripchain.inference import (  # noqa: E402
     build_student2_user,
     load_location_whitelist,
@@ -81,6 +82,7 @@ def main() -> None:
         resolve(args.student2_adapter or paths["student2_adapter"]), inf["base_model"], cache
     )
     whitelist = load_location_whitelist(paths["location_whitelist"])
+    times = time_format(cfg)
     attempts = int(inf.get("student2_resample_attempts", 4))
     rounds = int(inf.get("student1_repair_rounds", 2))
     temperature, top_p = float(inf["temperature"]), float(inf["top_p"])
@@ -121,7 +123,7 @@ def main() -> None:
                     attempts,
                     temperature,
                     top_p,
-                    lambda value: validate_student2(value, new1["activity_sequence"], whitelist),
+                    lambda value: validate_student2(value, new1["activity_sequence"], whitelist, times),
                 )
             except Exception as exc:
                 last_error = exc

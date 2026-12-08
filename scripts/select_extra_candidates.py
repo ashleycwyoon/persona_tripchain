@@ -20,7 +20,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from tripchain.stay_times import with_dwell  # noqa: E402
 
 HALF_HOUR = 30
 
@@ -42,7 +47,7 @@ def sequence(row: dict) -> str:
 
 def departure(row: dict) -> str:
     """Half hour of the first departure, counted from the day origin."""
-    return str(int(float(row["location_dwell_by_activity"][0].get("dwell_time_min") or 0) // HALF_HOUR))
+    return str(int(float(with_dwell(row["location_dwell_by_activity"])[0].get("dwell_time_min") or 0) // HALF_HOUR))
 
 
 def ok(row: dict) -> bool:

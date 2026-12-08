@@ -1432,3 +1432,84 @@ def test_weighted_overlap_matches_the_longest_stay_of_a_repeated_activity():
     # A day that repeats an activity, with a longer later stay, still scores 1 against itself.
     repeated = ["home", "work", "eat_out", "work", "home"]
     assert weighted_overlap_reward(repeated, repeated, [360, 140, 35, 280, 475]) == pytest.approx(1.0)
+
+
+def test_depart_format_gives_back_the_dwells_and_rejects_misplaced_times():
+    from tripchain.stay_times import check_times, clock_minutes, to_depart, with_dwell
+
+    dwell = [{"location": "h", "dwell_time_min": 270}, {"location": "w", "dwell_time_min": 540}, {"location": "h", "dwell_time_min": 300}]
+    depart = to_depart(dwell)
+    # The day starts at 03:00: leaving home after 270 minutes is 07:30; the last stay has no time.
+    assert depart == [{"location": "h", "depart": "07:30"}, {"location": "w", "dwell_time_min": 540}, {"location": "h"}]
+    check_times(depart, "depart")
+    assert [item.get("dwell_time_min") for item in with_dwell(depart)] == [270, 540, None]
+    # A clock time before the origin is on the next calendar day.
+    assert clock_minutes("01:30") == 1350
+    # One stay has no time; a day of one stay in the dwell format passes unchanged.
+    assert to_depart([{"location": "h", "dwell_time_min": 1440}]) == [{"location": "h"}]
+    assert with_dwell(dwell) == dwell
+    for bad in (
+        [{"depart": "07:30"}, {"depart": "18:00"}, {}],
+        [{"dwell_time_min": 270}, {"dwell_time_min": 540}, {}],
+        [{"depart": "7:30"}, {"dwell_time_min": 540}, {}],
+        [{"depart": "07:30"}, {"dwell_time_min": 540}, {"dwell_time_min": 300}],
+    ):
+        with pytest.raises(ValueError):
+            check_times(bad, "depart")
+
+
+def test_student2_validator_follows_the_time_format():
+    from tripchain.inference import validate_student2
+
+    location = {"scope": "seoul", "administrative_dong_name": "a", "gu": "b"}
+    value = {
+        "reasoning2": "r",
+        "location_dwell_by_activity": [
+            {"activity_index": 0, "location": location, "depart": "07:30"},
+            {"activity_index": 1, "location": location, "dwell_time_min": 540},
+            {"activity_index": 2, "location": location},
+        ],
+        "trip_modes": ["subway", "subway"],
+    }
+    validate_student2(value, ["home", "work", "home"], time_format="depart")
+    with pytest.raises(ValueError):
+        validate_student2(value, ["home", "work", "home"])
+
+
+def test_depart_format_schedules_the_same_day_as_its_dwells():
+    stays = [{"dwell_time_min": 270}, {"dwell_time_min": 540}, {"dwell_time_min": 300}]
+    config = optimizer_config(["walk"])
+    config["scheduling"].update({"final_home_residual": True, "day_origin_hour": 3})
+    layers = [[poi("h")], [poi("w")], [poi("h")]]
+    days = []
+    for spatial in (stays, [{"depart": "07:30"}, {"dwell_time_min": 540}, {}]):
+        record = {
+            "person_id": "p1",
+            "demographics": {"can_drive": "no"},
+            "activity_sequence": ["home", "work", "home"],
+            "location_dwell_by_activity": spatial,
+            "mode_preference": [{"rank": 1, "mode": "walk", "count": 2}],
+        }
+        selected, _ = optimize_chain(record, layers, FakeClient(), config)
+        days.append([(a["start_min"], a["end_min"]) for a in selected["activities"]])
+    assert days[0] == days[1]
+    assert days[1][0] == (0, 270)
+
+
+def test_generated_departure_reads_the_departure_time():
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+    from prepare_policy_updates import generated_departure
+
+    def row(spatial):
+        return {
+            "decision_trace": {
+                "student1": {"input": {"demographics": {}}, "output": {"activity_sequence": ["home", "work", "home"]}},
+                "environment": {"policy_output": {"activity_sequence": ["home", "work", "home"], "location_dwell_by_activity": spatial}},
+            }
+        }
+
+    # 07:30 is 270 minutes after the 03:00 origin: hour bin 4, as a first dwell of 270 minutes.
+    assert generated_departure(row([{"depart": "07:30"}, {"dwell_time_min": 540}, {}]), 3)[2] == "4"
+    assert generated_departure(row([{"dwell_time_min": 270}, {"dwell_time_min": 540}, {"dwell_time_min": 300}]), 3)[2] == "4"
