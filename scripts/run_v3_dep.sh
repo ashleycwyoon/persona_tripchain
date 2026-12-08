@@ -3,7 +3,8 @@
 # (configs/framework_grpo_train_v3dep.yaml; adapter of configs/student2_v3dep_sft.yaml), each Student2
 # value trained with its own variable's advantage (rewards.student2_credit: per_variable), train
 # candidates at temperature 0.7, and days that may start away from home.
-# Steps: train candidates (2 Student1 seeds x 2 Student2 samples) -> extra candidates (TRIES=3) ->
+# No extra candidates: drawing again for candidates that agree changed nothing in v3/extra.
+# Steps: train candidates (2 Student1 seeds x 2 Student2 samples) ->
 # Student1 distribution weights measured again for individual : distribution = 50 : 50 -> GRPO of both
 # Students from the SFT adapters -> validation (new Student1 + new Student2), compared with timedist.
 # Every step leaves v3/dep/state/<name>.done; re-running skips finished steps.
@@ -14,7 +15,7 @@ main() {
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 PY="${PYTHON:-python}"
 RUNS="${OUTPUT_HOME:-$HOME/outputs}/tripchain_1030"; DATA="${DATA_HOME:-$HOME/data}/tripchain_1030"
-V3="$RUNS/v3"; OUT="$V3/dep"; CANDS="$OUT/grpo_train"; EXTRA_DIR="$OUT/grpo_train_extra"
+V3="$RUNS/v3"; OUT="$V3/dep"; CANDS="$OUT/grpo_train"
 BASE_CFG=configs/framework_grpo_train_v3dep.yaml; TRAIN_CFG="$OUT/train_config.yaml"; CFG=configs/framework_v3dep_validation.yaml
 N=2653; N_TRAIN=18574; GT=$DATA/processed_v3/validation/ground_truth_tripmode.jsonl
 SFT1="$RUNS/runs/student1_v3_sft/final"; SFT2="$RUNS/runs/student2_v3dep_sft/final"
@@ -75,21 +76,16 @@ for p in $P1 $P2 $P3 $P4; do wait "$p" || true; done
 [ -e "$STATE/FAILED" ] && return 1
 ROLLS=("$CANDS"/s1_seed*/s2_sample*/rollouts.jsonl)
 
-# 2. Candidates drawn again while they agree (Student1: activity sequence; Student2: departure half hour).
-step extra_candidates env EXTRA_TRAIN="$CANDS" EXTRA_OUT="$EXTRA_DIR" EXTRA_CFG="$BASE_CFG" TRIES=3 \
-  bash scripts/run_v3_extra_candidates.sh
-EXTRA=("$EXTRA_DIR"/A/s2_sample*/rollouts.jsonl "$EXTRA_DIR"/B/*/rollouts.jsonl)
-
-# 3. Weights, updates, GRPO.
+# 2. Weights, updates, GRPO.
 step weights weights
-step prep_updates $PY scripts/prepare_policy_updates.py "${ROLLS[@]}" --extra-rollouts "${EXTRA[@]}" \
+step prep_updates $PY scripts/prepare_policy_updates.py "${ROLLS[@]}" \
   --output-dir "$OUT/updates" --min-group-size 2 --config "$TRAIN_CFG" --rescore
 ( step grpo_student2 grpo student2 0 "$SFT2" ) & S2=$!
 step grpo_student1 grpo student1 1 "$SFT1"
 wait "$S2"
 [ -e "$STATE/grpo_student2.done" ] || return 1
 
-# 4. Validation at temperature 0.7.
+# 3. Validation at temperature 0.7.
 D="$OUT/new_s1_new_s2"; mkdir -p "$D"
 step val_s1 $PY scripts/run_student_inference_2gpu.py student1 --config "$CFG" --gpus 0,1 --batch-size 32 \
   --limit "$N" --seed 42 --output "$D/student1.jsonl" --resume --adapter "$A1"
