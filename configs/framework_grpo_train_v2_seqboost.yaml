@@ -59,11 +59,6 @@ scheduling:
   # The last stay (any activity type) is the rest of the day (1440 - arrival), not a predicted dwell.
   final_home_residual: true
 
-activity_constraints:
-  require_start_home: true
-  # A day may end away from home (3.7% of ground-truth days do, e.g. at work);
-  # the final stay of any type runs to the end of the day (final_home_residual).
-
 optimization:
   max_states_per_signature: 48
   max_total_states: 4096

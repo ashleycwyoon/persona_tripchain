@@ -525,8 +525,8 @@ def generated_work_schedule(row: dict, day_origin_hour: float) -> tuple[dict, st
 def generated_departure(row: dict, day_origin_hour: float) -> tuple[dict, str, str] | None:
     """(demographics, first out-of-home activity, departure hour) of one rollout.
 
-    The day starts at home at the day origin, so Student2's first stay (its first dwell,
-    or its departure time) fixes the departure (the realized schedule keeps it unchanged)."""
+    The day starts at its first stay at the day origin, so Student2's first stay (its first
+    dwell, or its departure time) fixes the departure (the realized schedule keeps it unchanged)."""
     student1 = row["decision_trace"]["student1"]
     policy = row["decision_trace"]["environment"].get("policy_output") or {}
     sequence = policy.get("activity_sequence") or student1["output"]["activity_sequence"]

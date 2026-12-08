@@ -154,7 +154,8 @@ class POIGrounder:
         """Candidate POI pool per activity and an audit trail of how each was drawn.
 
         Every home activity reuses one synthetic home anchor; other activities get
-        a seeded sample of the activity-compatible POIs of their predicted dong.
+        a seeded sample of the activity-compatible POIs of their predicted dong. A day
+        may start away from home or have no home stay at all (as some surveyed days do).
         """
         master_size = int(self.config["master_pool_size"])
         active_size = int(self.config["active_pool_size"])
@@ -166,20 +167,19 @@ class POIGrounder:
             raise ValueError("ACTIVITY_LOCATION_LENGTH_MISMATCH")
 
         first_home = next((i for i, value in enumerate(sequence) if value == "home"), None)
-        if first_home is None:
-            raise ValueError("NO_HOME_ACTIVITY")
-        home_code = resolve_location_code(spatial[first_home]["location"], self.lookup)
-        if not home_code.startswith("11"):
-            raise ValueError("HOME_OUTSIDE_SEOUL")
-        home_frame = self.by_dong.get(home_code)
-        if home_frame is None:
-            raise ValueError(f"NO_POI_DONG:{home_code}")
-        eligible_home = home_frame[semantic_mask(home_frame, "home", self.mapping, min_confidence)]
-        if eligible_home.empty:
-            raise ValueError(f"NO_HOME_POI:{home_code}")
-        home_rng = _stable_rng(seed, record["person_id"], "synthetic_home", home_code)
-        fixed_home = poi_record(eligible_home.iloc[home_rng.randrange(len(eligible_home))].to_dict())
-        fixed_home["synthetic_home_anchor"] = True
+        if first_home is not None:
+            home_code = resolve_location_code(spatial[first_home]["location"], self.lookup)
+            if not home_code.startswith("11"):
+                raise ValueError("HOME_OUTSIDE_SEOUL")
+            home_frame = self.by_dong.get(home_code)
+            if home_frame is None:
+                raise ValueError(f"NO_POI_DONG:{home_code}")
+            eligible_home = home_frame[semantic_mask(home_frame, "home", self.mapping, min_confidence)]
+            if eligible_home.empty:
+                raise ValueError(f"NO_HOME_POI:{home_code}")
+            home_rng = _stable_rng(seed, record["person_id"], "synthetic_home", home_code)
+            fixed_home = poi_record(eligible_home.iloc[home_rng.randrange(len(eligible_home))].to_dict())
+            fixed_home["synthetic_home_anchor"] = True
 
         layers: list[list[dict[str, Any]]] = []
         audit: list[dict[str, Any]] = []

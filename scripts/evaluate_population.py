@@ -94,6 +94,21 @@ def realized_timing(rollout: dict) -> dict[str, list]:
     return timing_values(acts, [float(t["travel_time_min"]) for t in chain.get("trips") or []])
 
 
+def realized_last_stay(spatial: list[dict], rollout: dict | None) -> list[dict]:
+    """The stays with the last one's dwell as the simulator realized it (the rest of the day).
+
+    Student2's own last dwell, if it gives one, is not used by the schedule; without a
+    realized day the last stay has no dwell to compare."""
+    if not spatial:
+        return spatial
+    chain = (((rollout or {}).get("decision_trace") or {}).get("environment") or {}).get("final_trip_chain") or {}
+    acts = chain.get("activities") or []
+    last = {key: value for key, value in spatial[-1].items() if key != "dwell_time_min"}
+    if len(acts) == len(spatial):
+        last["dwell_time_min"] = float(acts[-1]["end_min"]) - float(acts[-1]["start_min"])
+    return [*spatial[:-1], last]
+
+
 STUDENT1_KEYS = ("persona_bundle", "reasoning1", "activity_sequence")
 STUDENT2_KEYS = ("reasoning2", "location_dwell_by_activity", "trip_modes")
 
@@ -167,15 +182,14 @@ def main() -> None:
         )
         pred_lengths.append(len(pseq))
         true_lengths.append(len(tseq))
-        spatial = with_dwell(p2["location_dwell_by_activity"])
+        spatial = realized_last_stay(with_dwell(p2["location_dwell_by_activity"]), rollouts.get(pid))
         for pi, ti in pairs:
             if pi >= len(spatial) or ti >= len(target["activities"]):
                 continue
             pred_item = spatial[pi]
             true_item = target["activities"][ti]
             location_hits.append(location_key(pred_item["location"]) == location_key(true_item["location"]))
-            # The last stay of a day is the rest of the day, not a predicted dwell.
-            if pi < len(spatial) - 1 and ti < len(target["activities"]) - 1:
+            if "dwell_time_min" in pred_item:
                 dwell_errors.append(abs(float(pred_item["dwell_time_min"]) - float(true_item["dwell_time_min"])))
         # Per-trip main modes (when Student2 names them): trip i arrives at activity i+1.
         if "trip_modes" in p2 and "trip_modes" in target:

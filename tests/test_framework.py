@@ -436,9 +436,6 @@ def test_home_only_day_is_physically_feasible():
 
     environment = TripChainEnvironment.__new__(TripChainEnvironment)
     environment.config = {
-        "activity_constraints": {
-            "require_start_home": True,
-        },
         "scheduling": {
             "day_minutes": 1440,
         },
@@ -842,7 +839,7 @@ def test_outside_seoul_activity_is_set_aside_like_tripchain_1015():
     from tripchain.rewards import feasibility_reward
 
     environment = TripChainEnvironment.__new__(TripChainEnvironment)
-    environment.config = {"activity_constraints": {"require_start_home": True}}
+    environment.config = {}
 
     def record(home_scope, work_scope):
         place = lambda scope: {"location": {"scope": scope}, "dwell_time_min": 60}
@@ -1513,3 +1510,34 @@ def test_generated_departure_reads_the_departure_time():
     # 07:30 is 270 minutes after the 03:00 origin: hour bin 4, as a first dwell of 270 minutes.
     assert generated_departure(row([{"depart": "07:30"}, {"dwell_time_min": 540}, {}]), 3)[2] == "4"
     assert generated_departure(row([{"dwell_time_min": 270}, {"dwell_time_min": 540}, {"dwell_time_min": 300}]), 3)[2] == "4"
+
+
+def test_a_day_may_start_away_from_home_and_a_home_day_needs_no_time():
+    class Grounder:
+        def sample_layers(self, record):
+            return [[poi(activity)] for activity in record["activity_sequence"]], []
+
+    environment = TripChainEnvironment.__new__(TripChainEnvironment)
+    environment.config = optimizer_config(["walk"])
+    environment.config["scheduling"].update({"final_home_residual": True, "day_origin_hour": 3})
+    environment.grounder = Grounder()
+    environment.client = FakeClient()
+    place = {"scope": "seoul", "administrative_dong_name": "Sajik-dong", "gu": "Jongno-gu"}
+
+    def day(sequence, spatial):
+        return environment.evaluate(
+            {
+                "person_id": "p",
+                "demographics": {"can_drive": "no"},
+                "activity_sequence": sequence,
+                "location_dwell_by_activity": [{"activity_index": i, "location": place, **item} for i, item in enumerate(spatial)],
+                "trip_modes": ["walk"] * (len(sequence) - 1),
+            }
+        )
+
+    # A night shift: the day starts at work at 03:00 and leaves it at 08:00.
+    night = day(["work", "home"], [{"depart": "08:00"}, {}])
+    assert night["feasible"] is True
+    assert night["final_trip_chain"]["activities"][0]["end_min"] == 300
+    home = day(["home"], [{}])
+    assert home["feasible"] is True and home["final_trip_chain"]["day_end_min"] == 1440

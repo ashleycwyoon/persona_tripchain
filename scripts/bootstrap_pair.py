@@ -26,7 +26,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts"))
 
-from evaluate_population import location_key, realized_timing, truth_timing  # noqa: E402
+from evaluate_population import location_key, realized_last_stay, realized_timing, truth_timing  # noqa: E402
 from tripchain.population_metrics import population_metrics  # noqa: E402
 from tripchain.rewards import lcs_pairs, weighted_overlap_reward  # noqa: E402
 from tripchain.stay_times import with_dwell  # noqa: E402
@@ -67,13 +67,12 @@ def people_for(rollouts: Path, truth: dict[str, dict]) -> dict[str, dict]:
         pseq, tseq = o1["activity_sequence"], target["activity_sequence"]
         pairs = lcs_pairs(pseq, tseq)
         loc, dwell, mode = [], [], []
-        spatial = with_dwell(o2["location_dwell_by_activity"])
+        spatial = realized_last_stay(with_dwell(o2["location_dwell_by_activity"]), row)
         for pi, ti in pairs:
             if pi < len(spatial) and ti < len(target["activities"]):
                 p_item, t_item = spatial[pi], target["activities"][ti]
                 loc.append(location_key(p_item["location"]) == location_key(t_item["location"]))
-                # The last stay of a day is the rest of the day, not a predicted dwell.
-                if pi < len(spatial) - 1 and ti < len(target["activities"]) - 1:
+                if "dwell_time_min" in p_item:
                     dwell.append(abs(float(p_item["dwell_time_min"]) - float(t_item["dwell_time_min"])) <= 30)
             if 0 < pi <= len(o2.get("trip_modes") or []) and 0 < ti <= len(target.get("trip_modes") or []):
                 mode.append(o2["trip_modes"][pi - 1] == target["trip_modes"][ti - 1])
