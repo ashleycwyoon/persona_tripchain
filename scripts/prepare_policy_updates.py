@@ -130,6 +130,7 @@ UNJUDGED = "outside_poi_coverage"
 
 # Row mark set in main(): False keeps an extra candidate out of Q.
 COUNTED = "_counted_in_policy"
+REFERENCE = "_reference_answer"
 
 
 def branch_key(row: dict) -> str:
@@ -652,6 +653,13 @@ def main() -> None:
         default=[],
         help="candidates drawn again for groups without variety: scored and trained on, left out of Q",
     )
+    parser.add_argument(
+        "--reference-rollouts",
+        nargs="*",
+        default=[],
+        help="Student2 answers not written by the policy (the ground truth): they join their branch's Student2 "
+        "group but not the branch's Student1 return, and are left out of Q",
+    )
     args = parser.parse_args()
 
     def read(sources: list[str]) -> list[dict]:
@@ -672,6 +680,10 @@ def main() -> None:
         people[str(row["person_id"])][branch_key(row)].append(row)
     for row in read(args.extra_rollouts):
         row[COUNTED] = False
+        people[str(row["person_id"])][branch_key(row)].append(row)
+    for row in read(args.reference_rollouts):
+        row[COUNTED] = False
+        row[REFERENCE] = True
         people[str(row["person_id"])][branch_key(row)].append(row)
     policy_sample = read(args.policy_rollouts)
 
@@ -708,10 +720,12 @@ def main() -> None:
             returns = [student2 for _, student2 in neutral_returns(rows, rewards_config)]
             student2_groups.append((person_id, rows, returns, [population_term(row, "student2") for row in rows]))
 
-        if len(branches) < args.min_group_size:
+        # A branch's Student1 return averages the Student2 answers the policy wrote, so every branch
+        # is judged by the same Student2 and differs only in its Student1 output.
+        branch_rows = [policy for rows in branches.values() if (policy := [r for r in rows if not r.get(REFERENCE)])]
+        if len(branch_rows) < args.min_group_size:
             counts["skipped_student1_people"] += 1
             continue
-        branch_rows = list(branches.values())
         # Neutralize over all of the person's rollouts, then average per branch.
         flat = [row for rows in branch_rows for row in rows]
         student1_by_row = {id(row): student1 for row, (student1, _) in zip(flat, neutral_returns(flat, rewards_config))}
