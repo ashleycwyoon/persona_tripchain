@@ -1407,6 +1407,10 @@ def test_weighted_overlap_ranks_a_swapped_day_above_a_missing_activity():
     long_work = [weighted_overlap_reward(c, target, [600, 540, 60, 300]) for c in candidates]
     assert long_work[0] == pytest.approx(1.0)
     assert long_work[0] > long_work[1] > long_work[2] > long_work[3]
+    # Missing a short activity no longer scores below the order-only LCS F1.
+    from tripchain.rewards import activity_reward
+
+    assert long_work[2] >= activity_reward(candidates[2], target)
     # The weights are this person's dwell: with 30 min of work and 5 h of leisure, missing leisure costs more.
     short_work = [weighted_overlap_reward(c, target, [600, 30, 300, 300]) for c in candidates]
     assert short_work[3] > short_work[2]

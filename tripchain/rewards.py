@@ -122,8 +122,8 @@ TYPICAL_DWELL_MIN = {
     "escort_care": 5.0,
 }
 MIN_ACTIVITY_WEIGHT = 0.3
-ORDER_PENALTY = 0.7
-OVERLAP_POWER = 2.0
+ORDER_PENALTY = 0.5
+OVERLAP_POWER = 1.0
 
 
 def activity_weight(activity: str, dwell_min: float) -> float:
@@ -144,7 +144,7 @@ def weighted_overlap_reward(predicted: list[str], target: list[str], target_dwel
     run of matches kept in target order / matched weight, the score is
     overlap ** OVERLAP_POWER x (1 - ORDER_PENALTY x (1 - order)). A swapped day therefore scores
     above a day missing an activity, and a day missing a long stay below one missing a short stay
-    (target home-work 9 h-leisure 1 h-home: same 1.00, swapped 0.87, no leisure 0.80, no work 0.62).
+    (target home-work 9 h-leisure 1 h-home: same 1.00, swapped 0.90, no leisure 0.89, no work 0.79).
     """
     if not predicted or not target:
         return 0.0
