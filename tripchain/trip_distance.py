@@ -2,7 +2,7 @@
 
 A trip runs from activity i to activity i+1. Its band is decided from the two
 administrative dongs:
-- same_dong: both ends in the same dong (85% walk in the v2 train GT),
+- same_dong: both ends in the same dong,
 - <3km / 3-10km / 10km+: straight-line distance between the dongs' POI-catalog
   centroids (Seoul dongs),
 - outside_seoul: an end outside Seoul or not resolvable to a dong code.

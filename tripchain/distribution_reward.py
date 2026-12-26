@@ -1,95 +1,27 @@
-"""Population-level reward: does a group of similar people get the right spread?
-
-Individual rewards compare each person with their own ground truth. Under
-aleatoric uncertainty (the same persona can go home-work-home or not) every
-person is then pushed to the single most likely answer, and the generated
-population collapses onto a few patterns. This reward compares, within a cell of
-similar people (occupation x age bucket x gender), the distribution the current
-policy generates (Q) with the train ground-truth distribution (P):
+"""Distribution reward: does a group of similar people get the surveyed spread of answers?
 
     r(x) = clip(log P_cell(x) - log Q_cell(x), -clip, clip)
 
-Over-generated values (Q > P) are penalized and under-generated ones rewarded;
-E_Q[r] = -KL(Q || P), so maximizing it moves the policy towards P per cell.
+P is the share of x in the train ground truth, Q the share the policy generates, both within
+a cell of similar people. Answers generated too often are penalized, too rarely rewarded.
 
-P comes from the train split only (no test data). Small cells are smoothed
-towards their parent (occupation x age -> occupation -> everyone), and the root
-gets an add-epsilon floor so unseen values have finite log-probabilities.
+- Small cells are smoothed towards their parent (e.g. occupation x age x gender ->
+  occupation x age -> occupation -> everyone); the root has an add-epsilon floor.
+- Q is counted from the rollouts being scored, without the sample itself (leave-one-out).
+- balanced=True smooths Q by the same number of people as P.
 
-Q is estimated from the rollouts being trained on, i.e. from the policy that
-generated them (offline, one round), with the same smoothing.
+Terms, each switched on by its weight in rewards.distribution:
 
-Q for each sample is always counted without that sample itself (leave-one-out).
-With self-inclusion, a rare (e.g. long, many-activity) pattern seen once in a
-cell gets Q >= 1/n and an almost always negative reward even when the policy
-under-generates that whole class of days.
+  Student1  sequence         exact activity sequence
+            activity_count   number of activities (1 ... 9+)
+  Student2  trip_mode        mode of each trip, optionally in distance-band cells
+            trip_distance    distance band of each trip, in trip-purpose cells
+            first_departure  hour of leaving home, in cells of the first activity
+            work_schedule    first arrival at work x total work time
+            activity_start   arrival band of each activity, in activity-type cells
+            activity_dwell   dwell band of each activity, in activity-type cells
 
-Q usually has more samples than P (two Student1 outputs and four rollouts per
-train person against one observed day). With the same prior strength and root
-floor, Q is then smoothed less than P: for a value that neither side has in a
-cell, P/Q is about (n_Q + prior) / (n_P + prior) at every level, up to 2 per
-level for the sequences. On the v2 train rollouts a sequence that never occurs
-in the train ground truth got +1.42 on average, -0.50 with one sample per
-person. `balanced=True` (rewards.distribution.balanced_smoothing) multiplies
-Q's prior strength and root floor by n_Q / n_P, so both sides are smoothed by
-the same number of people.
-
-Activity count (activity_count_rewards, Student1) uses the same reward on the number
-of activities of the day (1 ... 9+, as scripts/evaluate_population.py counts them), in
-the same demographic cells as the sequence. The sequence reward compares exact
-sequences, and the long tail of rare sequences is too sparse for that: on the v2 train
-rollouts the sequences outside the 12 most generated ones are 36% of the ground truth
-and 21% of the generated days (log ratio +0.55), but their mean sequence reward is
-+0.07, and below the cell mean once Q is smoothed like P. The count has few values, so
-its cells are well estimated: 3 activities 54.5% generated vs 41.0%, 6 or more 3.5% vs
-10.3%. A long day then gets the signal whether or not its exact sequence was observed.
-
-First departure (build_departure_rewards) uses the same reward on the hour the
-person first leaves home, within cells that also carry the first out-of-home
-activity (work leaves at 8, shopping at 13): (purpose x occupation x age x
-gender) -> ... -> (purpose) -> everyone. It goes to Student2, whose first home
-dwell is the departure time (the day starts at home at the day origin).
-
-Trip mode can instead use distance-conditioned cells (build_distribution_rewards
-with trip bands, tripchain/trip_distance.py): (distance band x occupation x age x
-gender) -> (band x age x gender) -> (band x age) -> (band) -> everyone. The
-demographic-only cells cannot tell which trip's mode to change (a cell with too
-much subway also loses subway on 15 km trips); the band carries most of the mode
-information (v2 train GT: 0.52 bits from 5 bands vs 0.29 from 92 demographic
-cells). Occupation is dropped first because it explains mode least; the validation
-log-loss of the smoothed P was best with this order and prior strength 100
-(1.887 bits vs 2.333 for the demographic cells). A rollout's own trips are left
-out of Q per cell, so a trip in another band does not change this trip's Q.
-
-Trip distance (distance_band_rewards, Student2) uses the same reward on each trip's
-distance band, in cells of the trip purpose (the activity the trip arrives at):
-(purpose x occupation x age x gender) -> (purpose x age x gender) -> (purpose x age)
--> (purpose) -> everyone. The distance-conditioned mode reward cannot fix the
-overall mode shares when the policy picks too many far locations (v2 Pre-RL test:
-10 km+ trips 19% vs GT 11%, <3 km 22% vs 31%), since subway is then right per band.
-
-Work schedule (work_schedule_rewards, Student2) uses the same reward on the pair
-(clock band of the first arrival at work, band of the day's total work time) of a
-day with work, in the demographic cells of the sequence (occupation first). The
-per-person time rewards score a day against one surveyed day of that person, which
-is best met by the most common schedule; afternoon and short work days were then
-generated half as often as surveyed (v3 validation: first arrival at work at 12 or
-later 6.0% of work days vs GT 13.3%, self-employed 5.4% vs 27.6%).
-
-Activity dwell (activity_dwell_rewards, Student2) uses it on the dwell band of each
-activity other than work and the first and last stay, in cells of the activity type
-x demographics (the levels of the trip distance). It keeps those dwell times on the
-surveyed distribution when the per-person dwell reward is switched off.
-
-The work-schedule pair spreads a work day over 35 bins, and the reward of a short work day
-then depends on its arrival band (v3 train rollouts: days under 4 h of work were generated
-half as often as surveyed but had a mean reward of +0.03). The two bands are scored apart
-instead: activity start (activity_start_rewards, Student2) scores the clock band of the
-arrival at every activity after the first stay, the return home included, in the cells of
-the dwell term, and dwell_bins(include_work=True) puts the work stays into the
-activity-dwell term with bands that split the long stays (DWELL_EDGES_WITH_WORK). The
-departure from an activity is not scored: it is the arrival plus the dwell (the reward on
-its band had a correlation of 0.47 with the start reward on the v3 train rollouts).
+The reasons for this design and its measurements are in docs/reward_design.md.
 """
 
 from __future__ import annotations

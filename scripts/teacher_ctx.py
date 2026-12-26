@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Run the KTDB Teacher with household / student / work context.
 
-The Teacher (scripts/run_teacher_2gpu.py, scripts/teacher_worker.py) shows only gender, age, occupation and can_drive, so its personas contradict the
-context the v2ctx Students read (55% of multi-member households were described
-as living alone). This wrapper leaves the Teacher code as it is: it replaces
-build_user_prompt and adds one consistency rule to SYSTEM_PROMPT in the loaded
-module, then runs the original worker script.
+The Teacher (scripts/run_teacher_2gpu.py, scripts/teacher_worker.py) shows only gender,
+age, occupation and can_drive, so its personas can contradict the context the Students
+read. This wrapper leaves the Teacher code as it is: it replaces build_user_prompt and
+adds one consistency rule to SYSTEM_PROMPT in the loaded module, then runs the original
+worker script.
 
     inputs   python scripts/teacher_ctx.py --build-inputs
              -> processed_v2ctx/teacher_input/{demographics,activity_sequence,

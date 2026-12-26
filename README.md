@@ -89,6 +89,7 @@ updated with a clipped policy-gradient step that stays close to its starting ada
 | `scripts/` context | `build_context_v2.py`, `teacher_ctx.py`, `teacher_ctx_python`, `build_sft_v2ctxt.py` |
 | `configs/` | `student*_sft.yaml` (SFT), `framework_grpo_train_*.yaml` (train rollouts and rewards), `framework_*_validation.yaml` and `framework_v2_test.yaml` (evaluation), `poi_category_map.yaml` (which POIs can host each activity) |
 | `prompts/`, `templates/` | The Teacher prompt; the chat template that limits the SFT loss to the answer |
+| `docs/reward_design.md` | Why the rewards are designed this way, with the measurements behind them |
 | `tests/` | Unit tests of the environment, rewards, GRPO grouping and answer validation |
 
 Every script starts with a docstring that says what it does, and `--help` lists its

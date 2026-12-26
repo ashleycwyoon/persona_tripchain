@@ -1,38 +1,23 @@
 #!/usr/bin/env python3
-"""Distribution reward weights for individual : distribution = 50 : 50 spread in the advantage.
+"""Weights that give the distribution rewards the same spread as the individual reward (50 : 50).
 
-Same grouping and centering as scripts/prepare_policy_updates.py: Student2 groups are a
-branch's Student2 samples (one prompt), Student1 groups are a person's branches with the
-branch value = mean Student1 return over its samples. The individual return is centered
-within its group; a distribution term is centered within the person's demographic cell
-(occupation x age x gender) and not within the group. The RMS over all group members is
-the spread of a term, i.e. its size in the advantage before the shared scaling.
+Grouping and centering are those of scripts/prepare_policy_updates.py. The spread of a term
+is its RMS over all group members, i.e. its size in the advantage before the shared scaling.
 
-`spread_within_group` gives the distribution spreads with the earlier centering (within
-the group), which the weights of the runs before v2ctxt_s1cell were measured with. With
---weights-from-config the output also has `individual_share`: the share of the individual
-return in the variance of the advantage under the weights written in --config.
+- Student1: sequence = RMS(individual) / RMS(sequence). With activity_count in the config
+  the two terms get the same spread and their sum the individual spread:
+  each = RMS(individual) / (sqrt(2 + 2 corr) RMS(term)).
+- Student2: trip_mode and first_departure share the distribution part evenly:
+  each = RMS(individual) / (sqrt(2) RMS(term)). trip_distance gets the first-departure spread.
+- work_schedule, activity_start and activity_dwell: spreads and correlations are printed,
+  no weight is derived.
 
-- Student1: sequence = RMS(individual S1) / RMS(distribution_sequence). With
-  distribution.activity_count in the config, the two Student1 terms get the same spread
-  and their sum the individual spread, using their measured correlation:
-  each = RMS(individual S1) / (sqrt(2 + 2 corr) RMS(term)).
-- Student2: trip_mode and first_departure share the distribution part evenly in
-  variance, so the combined distribution spread equals the individual spread
-  (their within-group correlation is printed; ~0 makes the split exact):
-  trip_mode = RMS(individual S2) / (sqrt(2) RMS(mode)), first_departure likewise.
+`spread_within_group` gives the spreads centered within the group instead of the cell. With
+--weights-from-config, `individual_share` is the individual return's share of the advantage
+variance under the config's weights.
 
-With distribution.trip_distance in the config, its spread and correlations are
-printed as well, and `trip_distance` is set to give it the same spread as the
-first-departure term (weights of the other terms are unchanged by it).
-
-With distribution.work_schedule, activity_start or activity_dwell in the config, their
-spreads and their correlations with the other Student2 terms are printed (no weight is
-derived for them), and they count in `individual_share`.
-
-Rollouts are rescored with the --config rewards first (as prepare_policy_updates.py
---rescore). Prints JSON with the spreads and the weights; copy the weights into
-`rewards.distribution` of the GRPO train config.
+Rollouts are rescored with the --config rewards first. Prints JSON; copy the weights into
+rewards.distribution of the GRPO train config.
 """
 
 from __future__ import annotations

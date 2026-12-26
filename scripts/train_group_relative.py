@@ -1,17 +1,12 @@
 #!/usr/bin/env python3
 """Offline clipped group-relative policy update (GRPO) from environment rollouts.
 
-Run `prepare_policy_updates.py` first. The frozen reference policy is --adapter,
-the adapter that generated the rollouts (the SFT adapter in round 1); training
-starts from the same adapter. Advantages are normalized within each person's
-rollout group, and the clipped ratio plus a small reference penalty prevents an
-unbounded negative-advantage objective.
+Run `prepare_policy_updates.py` first; it computes the advantages. The frozen reference
+policy is --adapter, the adapter that generated the rollouts, and training starts from the
+same adapter. The clipped ratio and a small reference penalty bound the update.
 
-Ratios, clipping and the reference penalty are per token (as in PPO/GRPO), then
-averaged over each response. A response is ~240 tokens of mostly persona and
-reasoning text, while the decisions (activities, dwell numbers) are a few tokens;
-a ratio of the length-averaged log-probability hid large changes on those tokens,
-so the clip never engaged. `--ratio-level sequence` keeps the former objective.
+Ratios, clipping and the penalty are per token, then averaged over each response.
+`--ratio-level sequence` uses the length-averaged ratio instead.
 
 A record may carry `token_advantages` ([start, end, advantage] character spans of the
 answer, tripchain/token_credit.py): tokens overlapping a span use its advantage and the

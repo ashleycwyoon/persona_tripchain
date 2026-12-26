@@ -1,17 +1,10 @@
-"""Dense individual rewards of one rollout and the discounted return of each Student.
+"""Individual rewards of one rollout and the discounted return of each Student.
 
-Components: Activity (sequence overlap), Location (administrative dong),
-Dwell, Trip mode (or the person-level mode ranking), Feasibility and Start
-time. Location, dwell, trip mode and start time compare LCS-matched activities;
-unmatched activities score 0.
-
-By default these four divide by the longer of the two sequences, so a sequence
-that differs from the ground truth loses in each of them again, on top of the
-Activity reward (v2 train rollouts: a sample 0.25 ahead in Activity was 1.12
-ahead in the Student1 return). With `rewards.matched_denominator: true` they
-divide by the number of matched activities (trips) instead: each then scores
-only its own decision on the activities both sides have, and the sequence
-difference is counted once, by the Activity reward. Nothing matched scores 0.
+Components: Activity (sequence overlap), Location (administrative dong), Dwell, Trip mode
+(or the person-level mode ranking), Feasibility and Start time. Location, dwell, trip mode
+and start time compare LCS-matched activities. They divide by the longer of the two
+sequences, or with `rewards.matched_denominator: true` by the number of matched activities
+(trips), so a sequence difference is counted once, by Activity. Nothing matched scores 0.
 """
 
 from __future__ import annotations
@@ -377,10 +370,8 @@ def feasibility_reward(environment: dict[str, Any], config: dict[str, Any]) -> f
     value -= float(cfg["route_per_leg"]) * int(violations.get("route_count", 0))
     mode_count = int(violations.get("mode_count", 0))
     if "mode_share_penalty" in cfg:
-        # Unroutable Student2 modes as a share of the day's legs: a per-leg count
-        # made every extra trip a further penalty, so longer days scored lower
-        # even when the person's real day was long. 1.0 = every leg fell back
-        # (one of two legs on home-work-home keeps the former 0.5).
+        # Share of the day's legs whose Student2 mode could not be routed; unlike a
+        # per-leg count it does not penalize long days.
         value -= float(cfg["mode_share_penalty"]) * mode_count / max(1, _leg_count(environment), mode_count)
     else:
         value -= float(cfg["mode_per_violation"]) * mode_count

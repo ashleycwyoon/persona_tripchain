@@ -6,8 +6,8 @@ policy's own candidates and is scored by the same reward. Student1: the SFT targ
 reasoning1, the surveyed activity sequence) is one more branch of the person. Student2: in that
 branch the SFT target (reasoning2, surveyed stays and modes) sits next to the policy's own samples
 for the same prompt, which scripts/run_student_inference.py draws from the Student1 file written
-here. The rollouts of the branch go to prepare_policy_updates.py as --extra-rollouts: scored and
-trained on, left out of the generated share Q.
+here. Pass the policy samples' rollouts to prepare_policy_updates.py as --extra-rollouts and the
+target's as --reference-rollouts.
 
 The Student1 prompt is copied from the policy's own Student1 file, and the Student2 prompt is built
 the way the policy's is (tripchain/inference.py build_student2_user); a person whose SFT prompt

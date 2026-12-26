@@ -1,11 +1,7 @@
-# v3 departure-time run (scripts/run_v3_dep.sh): the overlap run's rewards (weighted overlap activity
-# score) with the Student2 departure-time format, per-variable Student2 credit and temperature 0.7 for
-# the train candidates. Otherwise as the v3 run (scripts/run_v3.sh): days as surveyed (processed_v3, no short round-trip merge), the
-# processed_v2ctx demographics, the v3 SFT adapters and calibrated simulator travel times.
-# GRPO rollouts and rewards on the train split; one config for both Students.
+# GRPO rollouts and rewards on the train split, for both Students (scripts/run_v3_dep.sh).
+# Why the rewards and weights are set this way: docs/reward_design.md.
 paths:
-  # GRPO training population: the v2 train split only. Evaluation uses
-  # configs/framework_v2_validation.yaml and configs/framework_v2_test.yaml.
+  # Train split only; validation uses configs/framework_v3dep_validation.yaml.
   # test_demographics is the generic Student1 input key read by tripchain/inference.py.
   # Files under ${DATA_HOME}/tripchain_1015 are written by the upstream preprocessing (see README).
   test_demographics: ${DATA_ROOT}/processed_v2ctx/train/demographics_with_residence.jsonl
@@ -90,7 +86,7 @@ rewards:
   # Location, dwell, trip mode and start time divide by the matched activities instead of the
   # longer sequence, so a sequence difference is counted once (tripchain/rewards.py).
   matched_denominator: true
-  # Activity-sequence reward: lcs_f1 or meteor (tripchain/rewards.py).
+  # Activity-sequence reward: lcs_f1, meteor or weighted_overlap (tripchain/rewards.py).
   activity_metric: weighted_overlap
   # Each Student2 value is trained with its own variable's advantage (tripchain/token_credit.py).
   student2_credit: per_variable
@@ -106,54 +102,25 @@ rewards:
     start_time: 0.0
     # This person's first departure (Student2's first dwell) vs the GT one (rewards.first_departure_reward).
     first_departure: 0.0
-  # Population-level term (tripchain/distribution_reward.py, leave-one-out Q), added in
-  # scripts/prepare_policy_updates.py. P = v2 train ground truth.
-  # Weights: individual : distribution = 50:50 in within-group spread (RMS), measured by
-  # scripts/measure_distribution_weights.py on the v2 SFT train rollouts (18,574 people x 4):
-  # S1 individual 0.551 / sequence 0.670; S2 individual 0.218, trip_mode 0.148 and
-  # first_departure 0.360 share the S2 distribution part evenly in variance (corr 0.006).
+  # Distribution reward: weight of each term (tripchain/distribution_reward.py).
   distribution:
-    # v3 weights (2026-11-28), measured by scripts/measure_distribution_weights.py on the v3 SFT
-    # train rollouts (18,571 people x 4; v3/weights_v3.json): Student1 individual 0.537 (LCS; METEOR
-    # 0.523, same weights kept so the two runs differ in the metric only), sequence 0.910, activity
-    # count 0.412, corr 0.25 -> 50:50. Student2 individual 0.329, trip_mode 0.514, first_departure
-    # 0.528, trip_distance 0.339; mode and departure together equal the individual spread and
-    # trip_distance has the departure spread (individual share about 40%, as in the v2 runs).
-    # Q is smoothed by the same number of people as P (tripchain/distribution_reward.py).
+    # Q is smoothed by the same number of people as P.
     balanced_smoothing: true
-    # 1.64 (2 x 0.82): Student1 sequence-pattern distribution, against the home-work-home
-    # concentration (validation: 38.8% vs GT 23.0%; v2/seqboost).
-    # individual : distribution = 50:50 with matched_denominator and balanced_smoothing; the
-    # sequence and activity-count terms have the same spread (scripts/measure_distribution_weights.py
-    # on the v2ctxt train rollouts: individual 0.434, sequence 0.861, activity count 0.416, corr 0.25).
-    # Run: NAME=v2ctxt_s1count scripts/run_v2ctxt_s1cell.sh.
-    # 0.22 / 0.48 (were 0.37 / 0.83): 50:50 again for Student1, whose individual return lost the
-    # Student2 time terms (individual spread 0.537 -> 0.310, v3/timedist/weights_measure.json).
-    sequence: 0.22
-    # Student1: log P/Q of the number of activities (1 ... 9+), same cells as the sequence.
-    activity_count: 0.48
-    # 0.94: S2 individual : distribution ~ 40:60 (sweep 0.50 / 0.75 / 0.94, v2/distmode_w*)
-    trip_mode: 0.45
     prior_strength: 20.0
     clip: 3.0
-    first_departure: 0.44
-    # Trip-mode cells add the trip's distance band (same dong / <3 / 3-10 / 10+ km /
-    # outside Seoul; tripchain/trip_distance.py): band x occupation x age x gender,
-    # backed off via band x age x gender, band x age, band. Prior 100 had the best
-    # validation log-loss of the smoothed P (1.887 bits vs 2.333 demographic cells).
+    # Student1. scripts/run_v3_dep.sh measures these two again on its own candidates.
+    sequence: 0.22
+    activity_count: 0.48
+    # Student2.
+    trip_mode: 0.45
+    # Mode cells: trip distance band x demographics.
     trip_mode_cells: distance
     trip_mode_prior_strength: 100.0
-    # Trip distance band per trip in trip purpose x demographic cells (Student2);
-    # prior 100 had the best validation log-loss (2.054 bits; 20: 2.059, 300: 2.056).
-    # 1.04 gives it the first-departure spread (0.148 raw, v2/tripdist/weights.json); runs use 1.04 and 2.08.
     trip_distance: 0.69
-    # Work day (first arrival band x total work time band) in demographic cells, and the dwell
-    # bands of the other activities in activity type x demographic cells. Each has the spread of
-    # the other Student2 distribution terms (0.233; measured 0.546 and 0.241 on the v3 SFT train
-    # rollouts, v3/timedist/weights_measure.json; work x first departure corr 0.15).
+    trip_distance_prior_strength: 100.0
+    first_departure: 0.44
     work_schedule: 0.43
     activity_dwell: 0.97
-    trip_distance_prior_strength: 100.0
   dwell_tolerance_min: 120.0
   start_time_tolerance_min: 60.0
   first_departure_tolerance_min: 60.0
