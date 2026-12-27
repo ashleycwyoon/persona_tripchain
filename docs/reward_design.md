@@ -79,8 +79,11 @@ raise that branch's Student1 return above branches judged by the policy's own an
 location, dwell, trip mode and start time (v2 train rollouts: a sample 0.25 ahead in Activity was
 1.12 ahead in the Student1 return).
 
-**Weighted overlap.** The overlap is not squared: squaring put a day missing one short activity
-below the LCS F1. The order penalty of 0.5 was chosen on example days, not fitted.
+**Weighted overlap.** `overlap - 0.1 x misplaced activities`. A fixed amount per misplaced activity is
+easier to read than a share of the matched weight and ranks almost the same (dep train candidates:
+the better of a person's two Student1 answers changed in 1% of the pairs). The overlap is not squared:
+squaring put a day missing one short activity below the LCS F1. The 0.1 was chosen on example days,
+not fitted.
 
 | Answer (survey: home, work 9 h, leisure 1 h, home) | LCS F1 | Squared, penalty 0.7 | Current |
 |---|---|---|---|

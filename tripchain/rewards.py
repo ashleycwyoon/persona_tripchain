@@ -115,8 +115,8 @@ TYPICAL_DWELL_MIN = {
     "escort_care": 5.0,
 }
 MIN_ACTIVITY_WEIGHT = 0.3
-ORDER_PENALTY = 0.5
-OVERLAP_POWER = 1.0
+# Taken off the activity score for every matched activity out of the target order.
+ORDER_PENALTY = 0.1
 
 
 def activity_weight(activity: str, dwell_min: float) -> float:
@@ -128,16 +128,15 @@ def activity_weight(activity: str, dwell_min: float) -> float:
 
 
 def weighted_overlap_reward(predicted: list[str], target: list[str], target_dwell_min: list[float]) -> float:
-    """Activity overlap regardless of order, weighted by the target's own dwell, times an order penalty.
+    """Activity overlap weighted by the target's own dwell, minus ORDER_PENALTY per misplaced activity.
 
-    Activities are matched one to one by type; when the target has more of a type, its longest
-    stays are matched, in the order of the day. A matched activity weighs what its target stay weighs, an
-    unmatched predicted one what its type typically weighs (TYPICAL_DWELL_MIN). With
-    overlap = 2 x matched weight / (predicted weight + target weight) and order = the heaviest
-    run of matches kept in target order / matched weight, the score is
-    overlap ** OVERLAP_POWER x (1 - ORDER_PENALTY x (1 - order)). A swapped day therefore scores
-    above a day missing an activity, and a day missing a long stay below one missing a short stay
-    (target home-work 9 h-leisure 1 h-home: same 1.00, swapped 0.90, no leisure 0.89, no work 0.79).
+    score = 2 x matched weight / (predicted weight + target weight) - ORDER_PENALTY x misplaced,
+    at least 0. Activities are matched one to one by type, whatever their order; when the target
+    has more of a type, its longest stays are matched, in the order of the day. A matched
+    activity weighs what its target stay weighs, an unmatched predicted one what its type
+    typically weighs (TYPICAL_DWELL_MIN). `misplaced` is the number of matched activities that
+    would have to move to put all of them in the target order.
+    Target home-work 9 h-leisure 1 h-home: same 1.00, swapped 0.90, no leisure 0.89, no work 0.79.
     """
     if not predicted or not target:
         return 0.0
@@ -160,16 +159,13 @@ def weighted_overlap_reward(predicted: list[str], target: list[str], target_dwel
     if not matched:
         return 0.0
     overlap = 2.0 * matched / (sum(weights) + sum(target_weights))
-    # Heaviest subsequence of matches whose target positions increase.
-    best = [0.0] * len(predicted)
-    for i, (weight, match) in enumerate(zip(weights, matches)):
-        if match is None:
-            continue
-        best[i] = weight + max(
-            (best[j] for j in range(i) if matches[j] is not None and matches[j] < match), default=0.0
-        )
-    order = max(best) / matched
-    return overlap**OVERLAP_POWER * (1.0 - ORDER_PENALTY * (1.0 - order))
+    # Longest run of matches whose target positions increase; the others are misplaced.
+    positions = [match for match in matches if match is not None]
+    longest: list[int] = []
+    for i, position in enumerate(positions):
+        longest.append(1 + max((longest[j] for j in range(i) if positions[j] < position), default=0))
+    misplaced = len(positions) - max(longest)
+    return max(0.0, overlap - ORDER_PENALTY * misplaced)
 
 
 ACTIVITY_METRICS = {"lcs_f1": activity_reward, "meteor": meteor_reward}

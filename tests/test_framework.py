@@ -1466,6 +1466,11 @@ def test_weighted_overlap_ranks_a_swapped_day_above_a_missing_activity():
     from tripchain.rewards import activity_reward
 
     assert long_work[2] >= activity_reward(candidates[2], target)
+    assert long_work[1] == pytest.approx(0.9)
+    # Every further misplaced activity takes off the same amount.
+    order = ["home", "work", "eat_out", "leisure", "shopping", "home"]
+    moved = ["home", "eat_out", "work", "shopping", "leisure", "home"]
+    assert weighted_overlap_reward(moved, order, [400, 500, 60, 60, 30, 300]) == pytest.approx(0.8)
     # The weights are this person's dwell: with 30 min of work and 5 h of leisure, missing leisure costs more.
     short_work = [weighted_overlap_reward(c, target, [600, 30, 300, 300]) for c in candidates]
     assert short_work[3] > short_work[2]
