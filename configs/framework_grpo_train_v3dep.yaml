@@ -1,5 +1,4 @@
 # GRPO rollouts and rewards on the train split, for both Students (scripts/run_v3_dep.sh).
-# Why the rewards and weights are set this way: docs/reward_design.md.
 paths:
   # Train split only; validation uses configs/framework_v3dep_validation.yaml.
   # test_demographics is the generic Student1 input key read by tripchain/inference.py.

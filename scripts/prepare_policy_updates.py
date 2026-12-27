@@ -25,7 +25,7 @@ rollouts change what is counted and trained on:
                         reward by log Q_then - log Q_now, not trained on
 
 Writes <output-dir>/student1_updates.jsonl and student2_updates.jsonl for
-scripts/train_group_relative.py. The reasons are in docs/reward_design.md.
+scripts/train_group_relative.py.
 """
 
 from __future__ import annotations
