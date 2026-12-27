@@ -1165,6 +1165,25 @@ def test_mode_fallback_penalty_is_a_share_of_the_day_legs():
     assert feasibility_reward(day(4, 2), old) == 0.0
 
 
+def test_location_reward_can_leave_home_out():
+    from tripchain.rewards import location_reward
+
+    def stay(dong):
+        return {"location": {"scope": "seoul", "administrative_dong_name": dong, "gu": "A-gu"}}
+
+    def score(sequence, dongs, target=("home", "work", "home"), target_dongs=("h", "w", "h")):
+        days = [stay(d) for d in dongs], [stay(d) for d in target_dongs]
+        return location_reward(list(sequence), list(target), *days, matched=True, exclude_home=True)
+
+    assert score(["home", "work", "home"], ["h", "w", "h"]) == 1.0
+    assert score(["home", "work", "home"], ["h", "x", "h"]) == 0.5
+    # Only the homes match: no longer a perfect location score.
+    assert score(["home", "leisure", "home"], ["h", "w", "h"]) == 0.0
+    assert score(["home"], ["h"]) == 0.0
+    # Neither day leaves home.
+    assert score(["home"], ["h"], ["home"], ["h"]) == 1.0
+
+
 def test_infeasible_days_lose_one_penalty_whatever_the_cause():
     from tripchain.rewards import feasibility_reward
 

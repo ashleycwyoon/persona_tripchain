@@ -79,6 +79,9 @@ raise that branch's Student1 return above branches judged by the policy's own an
 location, dwell, trip mode and start time (v2 train rollouts: a sample 0.25 ahead in Activity was
 1.12 ahead in the Student1 return).
 
+**`location_excludes_home`.** The home dong is in the Students' input. With the home stays counted, a
+day that misses every other activity of the survey still scored 1.0 on location.
+
 **Weighted overlap.** `overlap - 0.1 x misplaced activities`. A fixed amount per misplaced activity is
 easier to read than a share of the matched weight and ranks almost the same (dep train candidates:
 the better of a person's two Student1 answers changed in 1% of the pairs). The overlap is not squared:

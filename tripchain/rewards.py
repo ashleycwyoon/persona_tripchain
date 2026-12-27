@@ -252,15 +252,29 @@ def location_reward(
     predicted: list[dict[str, Any]],
     target: list[dict[str, Any]],
     matched: bool = False,
+    exclude_home: bool = False,
 ) -> float:
-    """Score locations on LCS-matched activities; unmatched activities score 0."""
+    """Score locations on LCS-matched activities; unmatched activities score 0.
+
+    exclude_home: leave the home stays out, whose dong is in the Students' input. A day
+    without another activity on either side then scores 1, as a day without trips does in
+    trip_mode_reward.
+    """
     if not predicted or not target:
         return 0.0
+    pairs = lcs_pairs(predicted_sequence, target_sequence)
+    lengths = len(predicted), len(target)
+    if exclude_home:
+        pairs = [(pi, ti) for pi, ti in pairs if predicted_sequence[pi] != "home"]
+        lengths = tuple(sum(kind != "home" for kind in days) for days in (predicted_sequence, target_sequence))
+        if not any(lengths):
+            return 1.0
     scores = [
-        location_match(pitem.get("location") or {}, titem.get("location") or {})
-        for pitem, titem in _aligned(predicted_sequence, target_sequence, predicted, target)
+        location_match(predicted[pi].get("location") or {}, target[ti].get("location") or {})
+        for pi, ti in pairs
+        if pi < len(predicted) and ti < len(target)
     ]
-    return _share(sum(scores), len(scores), max(len(predicted), len(target)), matched)
+    return _share(sum(scores), len(scores), max(lengths), matched)
 
 
 def dwell_reward(
@@ -462,7 +476,14 @@ def score_rollout(
         )
         if config["rewards"].get("activity_metric") == "weighted_overlap"
         else ACTIVITY_METRICS[config["rewards"].get("activity_metric", "lcs_f1")](predicted_sequence, target_sequence),
-        "location": location_reward(predicted_sequence, target_sequence, predicted_spatial, target_spatial, matched),
+        "location": location_reward(
+            predicted_sequence,
+            target_sequence,
+            predicted_spatial,
+            target_spatial,
+            matched,
+            bool(config["rewards"].get("location_excludes_home", False)),
+        ),
         "dwell": dwell_reward(
             predicted_sequence,
             target_sequence,

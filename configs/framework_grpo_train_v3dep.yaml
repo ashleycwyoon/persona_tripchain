@@ -86,6 +86,8 @@ rewards:
   # Location, dwell, trip mode and start time divide by the matched activities instead of the
   # longer sequence, so a sequence difference is counted once (tripchain/rewards.py).
   matched_denominator: true
+  # Home stays are left out of the location reward: the home dong is in the input.
+  location_excludes_home: true
   # Activity-sequence reward: lcs_f1, meteor or weighted_overlap (tripchain/rewards.py).
   activity_metric: weighted_overlap
   # Each Student2 value is trained with its own variable's advantage (tripchain/token_credit.py).
