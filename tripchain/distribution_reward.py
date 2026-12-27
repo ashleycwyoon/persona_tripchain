@@ -20,8 +20,6 @@ Terms, each switched on by its weight in rewards.distribution:
             work_schedule    first arrival at work x total work time
             activity_start   arrival band of each activity, in activity-type cells
             activity_dwell   dwell band of each activity, in activity-type cells
-
-The reasons for this design and its measurements are in docs/reward_design.md.
 """
 
 from __future__ import annotations
