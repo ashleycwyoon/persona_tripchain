@@ -1165,6 +1165,43 @@ def test_mode_fallback_penalty_is_a_share_of_the_day_legs():
     assert feasibility_reward(day(4, 2), old) == 0.0
 
 
+def test_student2_loses_a_fixed_amount_per_unroutable_mode_and_student1_a_share():
+    from tripchain.rewards import score_rollout
+
+    def returns(fallbacks, **extra):
+        environment = {
+            "status": "ok",
+            "feasible": True,
+            "final_trip_chain": {"trips": [{"mode_fallback": i < fallbacks} for i in range(4)]},
+            "violations": {"mode_count": fallbacks},
+        }
+        config = {
+            "rewards": {
+                "weights": {"activity": 1.0, "location": 1.0, "dwell": 0.0, "trip_mode": 0.5, "feasibility": 1.5},
+                "dwell_tolerance_min": 120,
+                "future_discount": 0.95,
+                "feasibility": {
+                    "bonus": 1.0,
+                    "time_per_minute": 0.01,
+                    "route_per_leg": 0.5,
+                    "mode_share_penalty": 1.0,
+                    "activity_per_violation": 0.5,
+                    **extra,
+                },
+            }
+        }
+        return score_rollout({"activity_sequence": ["home"]}, {"activity_sequence": ["home"]}, environment, config)
+
+    clean, one, two = (returns(n, student2_mode_per_violation=0.5)["returns"] for n in (0, 1, 2))
+    # Student2: 0.5 per violation; Student1: 1/4 of the day per violation.
+    assert clean["student2"] - one["student2"] == pytest.approx(0.95 * 1.5 * 0.5)
+    assert clean["student2"] - two["student2"] == pytest.approx(0.95 * 1.5 * 1.0)
+    assert clean["student1"] - one["student1"] == pytest.approx(0.95**2 * 1.5 * 0.25)
+    # Without the key both Students keep the share.
+    assert returns(1)["returns"]["student2"] == pytest.approx(clean["student2"] - 0.95 * 1.5 * 0.25)
+    assert "feasibility_student2" not in returns(1)["components"]
+
+
 def test_distance_band_reward_moves_far_work_trips_closer():
     from tripchain.distribution_reward import distance_band_rewards
 

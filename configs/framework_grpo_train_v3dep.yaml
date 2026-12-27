@@ -132,5 +132,7 @@ rewards:
     # Unroutable Student2 modes as a share of the day's legs (1.0 = every leg);
     # a per-leg count penalized long days. tripchain/rewards.py feasibility_reward.
     mode_share_penalty: 1.0
+    # Student2 instead loses this for every such mode (before the feasibility weight).
+    student2_mode_per_violation: 0.5
     activity_per_violation: 0.5
 

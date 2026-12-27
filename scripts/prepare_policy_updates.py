@@ -61,7 +61,7 @@ from tripchain.distribution_reward import (  # noqa: E402
     work_schedule_bin,
     work_schedule_rewards,
 )
-from tripchain.rewards import score_rollout  # noqa: E402
+from tripchain.rewards import realized_term, score_rollout  # noqa: E402
 from tripchain.stay_times import with_dwell  # noqa: E402
 from tripchain.token_credit import VARIABLES, student2_spans  # noqa: E402
 
@@ -100,15 +100,6 @@ def pooled_advantages(
     return [[value / scale for value in values] for values in centered_groups], scale
 
 
-def realized_term(row: dict, weights: dict) -> float:
-    """Weighted feasibility (+ start time) of one rollout, as in rewards.score_rollout."""
-    components = row["rewards"]["components"]
-    value = float(weights["feasibility"]) * float(components["feasibility"])
-    if "start_time" in components and "start_time" in weights:
-        value += float(weights["start_time"]) * float(components["start_time"])
-    return value
-
-
 def neutral_returns(rows: list[dict], rewards_config: dict | None) -> list[tuple[float, float]]:
     """(student1, student2) returns; without realized terms if any row is unjudged."""
     returns = [
@@ -119,7 +110,10 @@ def neutral_returns(rows: list[dict], rewards_config: dict | None) -> list[tuple
     weights, gamma = rewards_config["weights"], float(rewards_config["future_discount"])
     # Realized outcomes reach Student2 once and Student1 twice discounted.
     return [
-        (student1 - gamma**2 * realized_term(row, weights), student2 - gamma * realized_term(row, weights))
+        (
+            student1 - gamma**2 * realized_term(row["rewards"]["components"], weights, "student1"),
+            student2 - gamma * realized_term(row["rewards"]["components"], weights, "student2"),
+        )
         for row, (student1, student2) in zip(rows, returns)
     ]
 
@@ -137,7 +131,7 @@ def variable_parts(rows: list[dict], rewards_config: dict) -> list[dict[str, flo
     for row in rows:
         components = row["rewards"]["components"]
         own = lambda name: float(weights.get(name, 0.0)) * float(components.get(name, 0.0))
-        realized = gamma * realized_term(row, weights) if judged else 0.0
+        realized = gamma * realized_term(components, weights, "student2") if judged else 0.0
         raw.append(
             {
                 "depart": own("first_departure") + realized,

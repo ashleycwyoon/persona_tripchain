@@ -356,8 +356,12 @@ def _leg_count(environment: dict[str, Any]) -> int:
     return max(0, len(sequence) - 1)
 
 
-def feasibility_reward(environment: dict[str, Any], config: dict[str, Any]) -> float:
-    """Bonus for a hard-feasible day minus penalties for its constraint violations."""
+def feasibility_reward(environment: dict[str, Any], config: dict[str, Any], student2: bool = False) -> float:
+    """Bonus for a hard-feasible day minus penalties for its constraint violations.
+
+    student2: Student2's version, which takes `student2_mode_per_violation` off for every
+    trip mode that could not be routed, instead of the share of the day's legs.
+    """
     cfg = config["rewards"]["feasibility"]
     if environment.get("status") == "outside_poi_coverage":
         # Not judged: no schedule exists to check. prepare_policy_updates.py
@@ -369,7 +373,9 @@ def feasibility_reward(environment: dict[str, Any], config: dict[str, Any]) -> f
     value -= float(cfg["time_per_minute"]) * float(violations.get("time_min", 0.0))
     value -= float(cfg["route_per_leg"]) * int(violations.get("route_count", 0))
     mode_count = int(violations.get("mode_count", 0))
-    if "mode_share_penalty" in cfg:
+    if student2 and "student2_mode_per_violation" in cfg:
+        value -= float(cfg["student2_mode_per_violation"]) * mode_count
+    elif "mode_share_penalty" in cfg:
         # Share of the day's legs whose Student2 mode could not be routed; unlike a
         # per-leg count it does not penalize long days.
         value -= float(cfg["mode_share_penalty"]) * mode_count / max(1, _leg_count(environment), mode_count)
@@ -406,6 +412,17 @@ def start_time_reward(
         for p, t in _aligned(predicted_sequence, target_sequence, predicted, target)
     ]
     return _share(sum(similarities), len(similarities), max(len(predicted), len(target)), matched)
+
+
+def realized_term(components: dict[str, float], weights: dict[str, Any], student: str) -> float:
+    """Weighted feasibility (+ start time) of one rollout, as that Student is scored on it."""
+    feasibility = components["feasibility"]
+    if student == "student2":
+        feasibility = components.get("feasibility_student2", feasibility)
+    value = float(weights["feasibility"]) * float(feasibility)
+    if "start_time" in components and "start_time" in weights:
+        value += float(weights["start_time"]) * float(components["start_time"])
+    return value
 
 
 def score_rollout(
@@ -480,6 +497,8 @@ def score_rollout(
             float(config["rewards"].get("first_departure_tolerance_min", 60.0)),
         )
     total = sum(float(weights[name]) * value for name, value in components.items())
+    if "student2_mode_per_violation" in config["rewards"]["feasibility"]:
+        components["feasibility_student2"] = feasibility_reward(environment, config, student2=True)
     gamma = float(config["rewards"]["future_discount"])
     student2_local = (
         float(weights["location"]) * components["location"]
@@ -489,11 +508,10 @@ def score_rollout(
     )
     # Realized-schedule outcomes: produced jointly by both Students and the
     # environment, so both reach the Students one and two steps discounted.
-    realized = float(weights["feasibility"]) * components["feasibility"]
-    if "start_time" in components:
-        realized += float(weights["start_time"]) * components["start_time"]
     returns = {
-        "student2": student2_local + gamma * realized,
-        "student1": float(weights["activity"]) * components["activity"] + gamma * student2_local + gamma**2 * realized,
+        "student2": student2_local + gamma * realized_term(components, weights, "student2"),
+        "student1": float(weights["activity"]) * components["activity"]
+        + gamma * student2_local
+        + gamma**2 * realized_term(components, weights, "student1"),
     }
     return {"components": components, "weighted_total": total, "returns": returns}

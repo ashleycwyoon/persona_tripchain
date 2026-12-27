@@ -90,7 +90,9 @@ below the LCS F1. The order penalty of 0.5 was chosen on example days, not fitte
 | no work | 0.86 | 0.62 | 0.79 |
 
 **`mode_share_penalty`.** A per-leg count made every extra trip a further penalty, so longer days
-scored lower even when the person's real day was long.
+scored lower even when the person's real day was long. That applies to Student1, which chooses the
+number of trips. Student2 candidates are compared under one sequence, so they have the same number
+of legs, and `student2_mode_per_violation` takes a fixed amount off for each unroutable mode.
 
 ## Weights of `configs/framework_grpo_train_v3dep.yaml`
 
