@@ -126,7 +126,7 @@ rewards:
   first_departure_tolerance_min: 60.0
   future_discount: 0.95
   # bonus - infeasible_penalty (infeasible day) - time_per_minute x minutes past the day's end
-  # - the mode penalty, for the modes that could not be routed.
+  # - the mode penalty, for the modes of a feasible day that could not be routed.
   feasibility:
     bonus: 1.0
     infeasible_penalty: 2.0

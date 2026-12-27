@@ -91,7 +91,9 @@ below the LCS F1. The order penalty of 0.5 was chosen on example days, not fitte
 
 **`infeasible_penalty`.** One penalty for every infeasible day, whatever the cause (past 24 h, no
 building for the activity in the dong, home outside Seoul). At 2.0 an infeasible day scores -1 or
-less, below a feasible day with up to three unroutable modes.
+less, below a feasible day with up to three unroutable modes. Its unroutable modes are not counted:
+there is no final day, and the search also meets car and bicycle constraints in modes Student2 did
+not choose.
 
 **`mode_share_penalty`.** A per-leg count made every extra trip a further penalty, so longer days
 scored lower even when the person's real day was long. That applies to Student1, which chooses the

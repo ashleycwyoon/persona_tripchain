@@ -360,8 +360,9 @@ def feasibility_reward(environment: dict[str, Any], config: dict[str, Any], stud
     """Bonus for a hard-feasible day minus penalties for its constraint violations.
 
     With `infeasible_penalty`: bonus - infeasible_penalty (infeasible day) - time_per_minute x
-    minutes past the day's end - the mode penalty. Without it (earlier configs) an infeasible
-    day gets no bonus and loses `route_per_leg` and `activity_per_violation` by cause.
+    minutes past the day's end - the mode penalty of a feasible day. Without it (earlier
+    configs) an infeasible day gets no bonus and loses `route_per_leg` and
+    `activity_per_violation` by cause.
 
     student2: Student2's version, which takes `student2_mode_per_violation` off for every
     trip mode that could not be routed, instead of the share of the day's legs.
@@ -376,7 +377,11 @@ def feasibility_reward(environment: dict[str, Any], config: dict[str, Any], stud
     feasible = bool(environment.get("feasible"))
     value = -float(cfg["time_per_minute"]) * float(violations.get("time_min", 0.0))
     if "infeasible_penalty" in cfg:
-        value += float(cfg["bonus"]) - (0.0 if feasible else float(cfg["infeasible_penalty"]))
+        value += float(cfg["bonus"])
+        if not feasible:
+            # No final day to count unroutable modes on: mode_count only says that the
+            # search met a car or bicycle constraint, also in modes Student2 did not choose.
+            return value - float(cfg["infeasible_penalty"])
     else:
         value += float(cfg["bonus"]) if feasible else 0.0
         value -= float(cfg["route_per_leg"]) * int(violations.get("route_count", 0))

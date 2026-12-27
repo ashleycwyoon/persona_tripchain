@@ -1179,6 +1179,8 @@ def test_infeasible_days_lose_one_penalty_whatever_the_cause():
     # No building in the dong and a home outside Seoul score the same.
     assert score(False, route_count=1, activity_count=1) == score(False, route_count=1) == -1.0
     assert score(True, mode_count=3) > score(False, route_count=1)
+    # Unroutable modes are counted on feasible days only.
+    assert score(False, route_count=1, mode_count=1) == -1.0
 
 
 def test_student2_loses_a_fixed_amount_per_unroutable_mode_and_student1_a_share():
