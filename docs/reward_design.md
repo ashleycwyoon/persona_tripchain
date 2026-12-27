@@ -86,7 +86,9 @@ day that misses every other activity of the survey still scored 1.0 on location.
 easier to read than a share of the matched weight and ranks almost the same (dep train candidates:
 the better of a person's two Student1 answers changed in 1% of the pairs). The overlap is not squared:
 squaring put a day missing one short activity below the LCS F1. The 0.1 was chosen on example days,
-not fitted.
+not fitted. Repeated activities are paired for the highest score: pairing them with the longest stay
+marked a day that left out one of two care stops as out of order too (87% of the order penalties
+on the dep train candidates).
 
 | Answer (survey: home, work 9 h, leisure 1 h, home) | LCS F1 | Squared, penalty 0.7 | Current |
 |---|---|---|---|

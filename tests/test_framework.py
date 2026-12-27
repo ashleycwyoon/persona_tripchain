@@ -1514,6 +1514,23 @@ def test_weighted_overlap_matches_the_longest_stay_of_a_repeated_activity():
     assert weighted_overlap_reward(repeated, repeated, [360, 140, 35, 280, 475]) == pytest.approx(1.0)
 
 
+def test_weighted_overlap_does_not_score_an_omission_as_out_of_order():
+    from tripchain.rewards import weighted_overlap_reward
+
+    target, dwell = ["home", "escort_care", "work", "escort_care", "home"], [420, 5, 480, 10, 0]
+
+    def score(*day):
+        return weighted_overlap_reward(["home", *day, "home"], target, dwell)
+
+    # The remaining care stop is paired with the one on its side of work.
+    assert score("escort_care", "work") > 0.9 and score("work", "escort_care") > 0.9
+    assert min(score("escort_care", "work"), score("work", "escort_care")) > score("work")
+    # Both stops there, one on the wrong side of work: out of order.
+    assert score("escort_care", "escort_care", "work") == pytest.approx(0.9)
+    # A degenerate day is scored without trying every pairing.
+    assert 0.0 <= weighted_overlap_reward(["home", "work"] * 40, ["work", "home"] * 20, [30] * 40) <= 1.0
+
+
 def test_depart_format_gives_back_the_dwells_and_rejects_misplaced_times():
     from tripchain.stay_times import check_times, clock_minutes, to_depart, with_dwell
 

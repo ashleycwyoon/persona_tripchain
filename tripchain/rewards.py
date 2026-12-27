@@ -9,6 +9,7 @@ sequences, or with `rewards.matched_denominator: true` by the number of matched 
 
 from __future__ import annotations
 
+import itertools
 import math
 from typing import Any
 
@@ -117,6 +118,9 @@ TYPICAL_DWELL_MIN = {
 MIN_ACTIVITY_WEIGHT = 0.3
 # Taken off the activity score for every matched activity out of the target order.
 ORDER_PENALTY = 0.1
+# Pairings of repeated activities tried per type and per day; real days stay far below.
+MAX_PAIRINGS_PER_TYPE = 1000
+MAX_PAIRINGS = 20000
 
 
 def activity_weight(activity: str, dwell_min: float) -> float:
@@ -131,41 +135,48 @@ def weighted_overlap_reward(predicted: list[str], target: list[str], target_dwel
     """Activity overlap weighted by the target's own dwell, minus ORDER_PENALTY per misplaced activity.
 
     score = 2 x matched weight / (predicted weight + target weight) - ORDER_PENALTY x misplaced,
-    at least 0. Activities are matched one to one by type, whatever their order; when the target
-    has more of a type, its longest stays are matched, in the order of the day. A matched
-    activity weighs what its target stay weighs, an unmatched predicted one what its type
-    typically weighs (TYPICAL_DWELL_MIN). `misplaced` is the number of matched activities that
-    would have to move to put all of them in the target order.
+    at least 0. Activities are matched one to one by type, whatever their order. When one day
+    has more of a type, the pairing with the highest score counts, so a day that only leaves out
+    one of two care stops is not also scored as out of order. A matched activity weighs what its
+    target stay weighs, an unmatched predicted one what its type typically weighs
+    (TYPICAL_DWELL_MIN). `misplaced` is the number of matched activities that would have to move
+    to put all of them in the target order.
     Target home-work 9 h-leisure 1 h-home: same 1.00, swapped 0.90, no leisure 0.89, no work 0.79.
     """
     if not predicted or not target:
         return 0.0
     target_weights = [activity_weight(a, d) for a, d in zip(target, target_dwell_min)]
-    # Per type, the heaviest target stays are kept and paired with the predicted ones in day order.
-    free: dict[str, list[int]] = {}
-    for kind in set(target):
-        stays = sorted((i for i, a in enumerate(target) if a == kind), key=lambda i: -target_weights[i])
-        free[kind] = sorted(stays[: predicted.count(kind)])
-    weights, matches = [], []
-    for activity in predicted:
-        if free.get(activity):
-            index = free[activity].pop(0)
-            weights.append(target_weights[index])
-            matches.append(index)
-        else:
-            weights.append(activity_weight(activity, TYPICAL_DWELL_MIN.get(activity, 60.0)))
-            matches.append(None)
-    matched = sum(w for w, m in zip(weights, matches) if m is not None)
-    if not matched:
+    unmatched = 0.0
+    choices = []  # per type: every way to pair its activities in day order
+    for kind in sorted(set(predicted)):
+        ours = [i for i, activity in enumerate(predicted) if activity == kind]
+        theirs = [i for i, activity in enumerate(target) if activity == kind]
+        count = min(len(ours), len(theirs))
+        unmatched += (len(ours) - count) * activity_weight(kind, TYPICAL_DWELL_MIN.get(kind, 60.0))
+        if not count:
+            continue
+        ours_kept: Any = itertools.combinations(ours, count)
+        theirs_kept: Any = itertools.combinations(theirs, count)
+        if math.comb(len(ours), count) * math.comb(len(theirs), count) > MAX_PAIRINGS_PER_TYPE:
+            # A degenerate day with a type repeated many times: its first and longest stays.
+            ours_kept = [ours[:count]]
+            theirs_kept = [sorted(sorted(theirs, key=lambda i: -target_weights[i])[:count])]
+        choices.append([list(zip(a, b)) for a, b in itertools.product(ours_kept, theirs_kept)])
+    if not choices:
         return 0.0
-    overlap = 2.0 * matched / (sum(weights) + sum(target_weights))
-    # Longest run of matches whose target positions increase; the others are misplaced.
-    positions = [match for match in matches if match is not None]
-    longest: list[int] = []
-    for i, position in enumerate(positions):
-        longest.append(1 + max((longest[j] for j in range(i) if positions[j] < position), default=0))
-    misplaced = len(positions) - max(longest)
-    return max(0.0, overlap - ORDER_PENALTY * misplaced)
+    if math.prod(len(options) for options in choices) > MAX_PAIRINGS:
+        choices = [options[:1] for options in choices]
+    best = 0.0
+    for pairing in itertools.product(*choices):
+        pairs = sorted(pair for pairs_of_kind in pairing for pair in pairs_of_kind)
+        matched = sum(target_weights[index] for _, index in pairs)
+        overlap = 2.0 * matched / (matched + unmatched + sum(target_weights))
+        # Longest run of matches whose target positions increase; the others are misplaced.
+        longest: list[int] = []
+        for i, (_, index) in enumerate(pairs):
+            longest.append(1 + max((longest[j] for j in range(i) if pairs[j][1] < index), default=0))
+        best = max(best, overlap - ORDER_PENALTY * (len(pairs) - max(longest)))
+    return best
 
 
 ACTIVITY_METRICS = {"lcs_f1": activity_reward, "meteor": meteor_reward}
