@@ -1165,6 +1165,22 @@ def test_mode_fallback_penalty_is_a_share_of_the_day_legs():
     assert feasibility_reward(day(4, 2), old) == 0.0
 
 
+def test_infeasible_days_lose_one_penalty_whatever_the_cause():
+    from tripchain.rewards import feasibility_reward
+
+    settings = {"bonus": 1.0, "infeasible_penalty": 2.0, "time_per_minute": 0.01, "mode_share_penalty": 1.0}
+    config = {"rewards": {"feasibility": {**settings, "student2_mode_per_violation": 0.5}}}
+
+    def score(feasible, **violations):
+        return feasibility_reward({"feasible": feasible, "violations": violations}, config, student2=True)
+
+    assert score(True) == 1.0
+    assert score(False, time_min=60, route_count=1) == pytest.approx(-1.6)
+    # No building in the dong and a home outside Seoul score the same.
+    assert score(False, route_count=1, activity_count=1) == score(False, route_count=1) == -1.0
+    assert score(True, mode_count=3) > score(False, route_count=1)
+
+
 def test_student2_loses_a_fixed_amount_per_unroutable_mode_and_student1_a_share():
     from tripchain.rewards import score_rollout
 

@@ -125,14 +125,13 @@ rewards:
   start_time_tolerance_min: 60.0
   first_departure_tolerance_min: 60.0
   future_discount: 0.95
+  # bonus - infeasible_penalty (infeasible day) - time_per_minute x minutes past the day's end
+  # - the mode penalty, for the modes that could not be routed.
   feasibility:
     bonus: 1.0
+    infeasible_penalty: 2.0
     time_per_minute: 0.01
-    route_per_leg: 0.5
-    # Unroutable Student2 modes as a share of the day's legs (1.0 = every leg);
-    # a per-leg count penalized long days. tripchain/rewards.py feasibility_reward.
+    # Student1: x the share of the day's legs. tripchain/rewards.py feasibility_reward.
     mode_share_penalty: 1.0
-    # Student2 instead loses this for every such mode (before the feasibility weight).
+    # Student2: x the number of legs.
     student2_mode_per_violation: 0.5
-    activity_per_violation: 0.5
-

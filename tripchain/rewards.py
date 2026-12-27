@@ -359,6 +359,10 @@ def _leg_count(environment: dict[str, Any]) -> int:
 def feasibility_reward(environment: dict[str, Any], config: dict[str, Any], student2: bool = False) -> float:
     """Bonus for a hard-feasible day minus penalties for its constraint violations.
 
+    With `infeasible_penalty`: bonus - infeasible_penalty (infeasible day) - time_per_minute x
+    minutes past the day's end - the mode penalty. Without it (earlier configs) an infeasible
+    day gets no bonus and loses `route_per_leg` and `activity_per_violation` by cause.
+
     student2: Student2's version, which takes `student2_mode_per_violation` off for every
     trip mode that could not be routed, instead of the share of the day's legs.
     """
@@ -369,9 +373,14 @@ def feasibility_reward(environment: dict[str, Any], config: dict[str, Any], stud
         # so outside-Seoul choices are scored only by the Location reward.
         return 0.0
     violations = environment.get("violations") or {}
-    value = float(cfg["bonus"]) if environment.get("feasible") else 0.0
-    value -= float(cfg["time_per_minute"]) * float(violations.get("time_min", 0.0))
-    value -= float(cfg["route_per_leg"]) * int(violations.get("route_count", 0))
+    feasible = bool(environment.get("feasible"))
+    value = -float(cfg["time_per_minute"]) * float(violations.get("time_min", 0.0))
+    if "infeasible_penalty" in cfg:
+        value += float(cfg["bonus"]) - (0.0 if feasible else float(cfg["infeasible_penalty"]))
+    else:
+        value += float(cfg["bonus"]) if feasible else 0.0
+        value -= float(cfg["route_per_leg"]) * int(violations.get("route_count", 0))
+        value -= float(cfg["activity_per_violation"]) * int(violations.get("activity_count", 0))
     mode_count = int(violations.get("mode_count", 0))
     if student2 and "student2_mode_per_violation" in cfg:
         value -= float(cfg["student2_mode_per_violation"]) * mode_count
@@ -381,7 +390,6 @@ def feasibility_reward(environment: dict[str, Any], config: dict[str, Any], stud
         value -= float(cfg["mode_share_penalty"]) * mode_count / max(1, _leg_count(environment), mode_count)
     else:
         value -= float(cfg["mode_per_violation"]) * mode_count
-    value -= float(cfg["activity_per_violation"]) * int(violations.get("activity_count", 0))
     return value
 
 
