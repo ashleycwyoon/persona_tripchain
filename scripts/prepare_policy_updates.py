@@ -34,7 +34,8 @@ import argparse
 import json
 import math
 import sys
-from collections import defaultdict
+from collections import Counter, defaultdict
+from functools import partial
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -50,6 +51,8 @@ from tripchain.distribution_reward import (  # noqa: E402
     LEVELS,
     MODE_DISTANCE_LEVELS,
     MODE_DISTANCE_POPULATION,
+    WORK_LENGTH_EDGES,
+    WORK_START_EDGES,
     activity_dwell_rewards,
     activity_start_rewards,
     build_distribution_rewards,
@@ -57,6 +60,8 @@ from tripchain.distribution_reward import (  # noqa: E402
     departure_hour,
     distance_band_rewards,
     dwell_bins,
+    sequence_class,
+    sequence_key,
     start_bins,
     work_schedule_bin,
     work_schedule_rewards,
@@ -158,6 +163,10 @@ def rescore(rows: list[dict], config: dict, targets: dict[str, dict]) -> None:
         row["rewards"] = score_rollout(policy, targets[str(row["person_id"])], environment, config)
 
 
+def surveyed_sequences(targets: dict[str, dict]) -> Counter:
+    return Counter(sequence_key(target.get("activity_sequence") or []) for target in targets.values())
+
+
 def distribution_terms(
     rows: list[dict], config: dict, targets: dict[str, dict], counted: list[bool], population: bool = False
 ) -> dict[str, list[float]]:
@@ -212,13 +221,15 @@ def distribution_terms(
         if distance:
             item = (*item, bands.day_bands(policy.get("location_dwell_by_activity") or []))
         generated.append(item)
+    min_count = int(settings.get("sequence_min_count", 0))
+    surveyed = surveyed_sequences(targets)
     mode_prior = settings.get("trip_mode_prior_strength")
     # Smooth Q by the same number of people as P (tripchain/distribution_reward.py).
     balanced = bool(settings.get("balanced_smoothing", False))
     sequence_rewards, mode_rewards = build_distribution_rewards(
-        branches,
+        [(demo, sequence_class(sequence, surveyed, min_count)) for demo, sequence in branches],
         generated,
-        truth,
+        [(demo, sequence_class(sequence, surveyed, min_count), *rest) for demo, sequence, *rest in truth],
         float(settings.get("prior_strength", 20.0)),
         float(settings.get("clip", 3.0)),
         None if mode_prior is None else float(mode_prior),
@@ -310,9 +321,9 @@ def distribution_terms(
             counted,
         )
 
-    work_weight = float(settings.get("work_schedule", 0.0))
-    work_rewards = [0.0] * len(rows)
-    if work_weight:
+    work_weights = {name: float(settings.get(name, 0.0)) for name in ("work_schedule", "work_arrival", "work_hours")}
+    work_terms = {name: [0.0] * len(rows) for name in work_weights}
+    if any(work_weights.values()):
         work_truth = []
         for person_id, target in targets.items():
             stays = [
@@ -322,15 +333,33 @@ def distribution_terms(
             value = work_schedule_bin(stays, origin)
             if person_id in people and value:
                 work_truth.append((people[person_id].get("demographics", people[person_id]), value))
-        work_rewards = layered(
-            work_schedule_rewards,
-            DEMOGRAPHIC_LAYERS,
-            [generated_work_schedule(row, origin) for row in rows],
-            work_truth,
-            float(settings.get("work_schedule_prior_strength", settings.get("prior_strength", 20.0))),
-            float(settings.get("clip", 3.0)),
-            balanced,
-        )
+        generated_work = [generated_work_schedule(row, origin) for row in rows]
+        work_prior = float(settings.get("work_schedule_prior_strength", settings.get("prior_strength", 20.0)))
+        work_args = (work_prior, float(settings.get("clip", 3.0)), balanced)
+        if work_weights["work_schedule"]:
+            work_terms["work_schedule"] = layered(
+                work_schedule_rewards, DEMOGRAPHIC_LAYERS, generated_work, work_truth, *work_args
+            )
+
+        def split(item, hours: bool):
+            """(demographics, context, band): the arrival band, or the work-time band given the arrival."""
+            if item is None:
+                return None
+            arrival, length = item[1].split("_")
+            return (item[0], arrival, length) if hours else (item[0], "work", arrival)
+
+        for name, hours, bins in (
+            ("work_arrival", False, len(WORK_START_EDGES) + 1),
+            ("work_hours", True, len(WORK_LENGTH_EDGES) + 1),
+        ):
+            if work_weights[name]:
+                work_terms[name] = layered(
+                    partial(build_departure_rewards, bins=bins),
+                    DEMOGRAPHIC_LAYERS,
+                    [split(item, hours) for item in generated_work],
+                    [split(item, hours) for item in work_truth],
+                    *work_args,
+                )
     arrival_weight = float(settings.get("activity_start", 0.0))
     arrival_rewards = [0.0] * len(rows)
     if arrival_weight:
@@ -414,19 +443,30 @@ def distribution_terms(
         "trip_mode": mode_rewards,
         "first_departure": departure_rewards,
         "trip_distance": distance_rewards,
-        "work_schedule": work_rewards,
+        **work_terms,
         "activity_start": arrival_rewards,
         "activity_dwell": dwell_rewards,
     }
 
 
-STUDENT2_TERMS = ("trip_mode", "first_departure", "trip_distance", "work_schedule", "activity_start", "activity_dwell")
+STUDENT2_TERMS = (
+    "trip_mode",
+    "first_departure",
+    "trip_distance",
+    "work_schedule",
+    "work_arrival",
+    "work_hours",
+    "activity_start",
+    "activity_dwell",
+)
 # The Student2 variable (tripchain/token_credit.py) whose values each distribution term scores.
 TERM_VARIABLE = {
     "trip_mode": "mode",
     "first_departure": "depart",
     "trip_distance": "location",
     "work_schedule": "dwell",
+    "work_arrival": "depart",
+    "work_hours": "dwell",
     "activity_start": "dwell",
     "activity_dwell": "dwell",
 }
@@ -455,6 +495,24 @@ def add_distribution_rewards(
             terms[name] = [
                 max(-clip, min(clip, value + new - old)) for value, new, old in zip(values, now[name], then[name])
             ]
+
+    def cell(row: dict) -> tuple[str, str, str]:
+        values = cell_values(row["decision_trace"]["student1"]["input"]["demographics"])
+        return values["occupation"], values["age"], values["gender"]
+
+    if int(settings.get("sequence_min_count", 0)):
+        # A sequence nobody was surveyed with would share the reward of its rare class. It gets
+        # the mean of its cell instead, i.e. 0 after centering.
+        surveyed = surveyed_sequences(targets)
+        known = [bool(surveyed[sequence_key(r["decision_trace"]["student1"]["output"]["activity_sequence"])]) for r in rows]
+        by_cell: dict[tuple, list[float]] = defaultdict(list)
+        for row, value, seen in zip(rows, terms["sequence"], known):
+            if seen:
+                by_cell[cell(row)].append(value)
+        means = {key: sum(values) / len(values) for key, values in by_cell.items()}
+        terms["sequence"] = [
+            value if seen else means.get(cell(row), 0.0) for row, value, seen in zip(rows, terms["sequence"], known)
+        ]
     weights = {name: float(settings.get(name, 0.0)) for name in terms}
     for index, row in enumerate(rows):
         for name in terms:
@@ -473,10 +531,6 @@ def add_distribution_rewards(
         for name in STUDENT2_TERMS:
             parts[TERM_VARIABLE[name]] += weights[name] * terms[name][index]
         row["rewards"]["distribution_parts"] = parts
-
-    def cell(row: dict) -> tuple[str, str, str]:
-        values = cell_values(row["decision_trace"]["student1"]["input"]["demographics"])
-        return values["occupation"], values["age"], values["gender"]
 
     for student in ("student1", "student2"):
         totals: dict[tuple, list[float]] = defaultdict(lambda: [0.0, 0.0])

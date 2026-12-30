@@ -107,10 +107,13 @@ rewards:
   distribution:
     # Q is smoothed by the same number of people as P.
     balanced_smoothing: true
-    prior_strength: 20.0
+    # People of the parent cell mixed into each cell. 160: 5-fold log-loss on the train survey.
+    prior_strength: 160.0
     clip: 3.0
     # Student1. scripts/run_v3_dep.sh measures these two again on its own candidates.
     sequence: 0.22
+    # Sequences surveyed less often are counted by class; never surveyed ones score 0.
+    sequence_min_count: 50
     activity_count: 0.48
     # Student2.
     trip_mode: 0.45
@@ -120,7 +123,9 @@ rewards:
     trip_distance: 0.69
     trip_distance_prior_strength: 100.0
     first_departure: 0.44
-    work_schedule: 0.43
+    # First arrival at work (trains the departure) and work time given the arrival (the dwell).
+    work_arrival: 0.43
+    work_hours: 0.43
     activity_dwell: 0.97
   dwell_tolerance_min: 120.0
   start_time_tolerance_min: 60.0

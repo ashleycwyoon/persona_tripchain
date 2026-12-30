@@ -1324,6 +1324,40 @@ def test_first_departure_reward_compares_the_end_of_the_first_stay():
     assert first_departure_reward(day(300)[:1], day(300), 60) == 0.0
 
 
+def test_rare_sequences_share_a_class_and_get_a_reward_when_undergenerated():
+    from collections import Counter
+
+    from tripchain.distribution_reward import build_distribution_rewards, sequence_class
+
+    demo = {"occupation": "office_worker", "age": 40, "gender": "male"}
+    common = ["home", "work", "home"]
+    rare = [["home", "work", middle, "leisure", "home"] for middle in ("shopping", "medical", "eat_out", "other")]
+    surveyed = Counter({"home-work-home": 60, **{"-".join(sequence): 5 for sequence in rare}})
+    label = lambda sequence: sequence_class(sequence, surveyed, 50)
+    assert label(common) == common
+    assert len({label(sequence)[0] for sequence in rare}) == 1
+    assert label(["home", "leisure", "home"]) != label(["home", "school", "home"])
+    # 25% of the survey has a rare work day, the policy writes 5%.
+    truth = [(demo, label(common), [])] * 60 + [(demo, label(sequence), []) for sequence in rare] * 5
+    branches = [(demo, label(common))] * 95 + [(demo, label(rare[0]))] * 5
+    rewards, _ = build_distribution_rewards(branches, [], truth, prior_strength=20.0, clip=3.0, balanced=True)
+    assert rewards[-1] > 0 > rewards[0]
+
+
+def test_work_time_is_scored_given_the_arrival():
+    from tripchain.distribution_reward import WORK_LENGTH_EDGES, build_departure_rewards
+
+    demo = {"occupation": "self_employed", "age": 40, "gender": "male"}
+    bins = len(WORK_LENGTH_EDGES) + 1
+    # Late arrivals work short days in the survey; the policy gives them long ones.
+    truth = [(demo, "2", "2")] * 40 + [(demo, "5", "0")] * 40
+    rollouts = [(demo, "2", "2")] * 40 + [(demo, "5", "2")] * 30 + [(demo, "5", "0")] * 10
+    rewards = build_departure_rewards(rollouts, truth, prior_strength=5.0, clip=3.0, balanced=True, bins=bins)
+    assert rewards[40] < 0 < rewards[-1]
+    # The same work time is fine after an early arrival.
+    assert abs(rewards[0]) < 0.2
+
+
 def test_work_schedule_bin_uses_the_first_arrival_and_the_total_work_time():
     from tripchain.distribution_reward import work_schedule_bin
 

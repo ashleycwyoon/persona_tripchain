@@ -9,7 +9,7 @@ is its RMS over all group members, i.e. its size in the advantage before the sha
   each = RMS(individual) / (sqrt(2 + 2 corr) RMS(term)).
 - Student2: trip_mode and first_departure share the distribution part evenly:
   each = RMS(individual) / (sqrt(2) RMS(term)). trip_distance gets the first-departure spread.
-- work_schedule, activity_start and activity_dwell: spreads and correlations are printed,
+- work_schedule, work_arrival, work_hours, activity_start and activity_dwell: spreads and correlations are printed,
   no weight is derived.
 
 `spread_within_group` gives the spreads centered within the group instead of the cell. With
@@ -37,7 +37,7 @@ from tripchain.common import load_config, resolve, rows_by_id  # noqa: E402
 
 
 # Student2 terms that are measured without a derived weight.
-EXTRA = ("work_schedule", "activity_start", "activity_dwell")
+EXTRA = ("work_schedule", "work_arrival", "work_hours", "activity_start", "activity_dwell")
 
 
 def rms(values: list[float]) -> float:

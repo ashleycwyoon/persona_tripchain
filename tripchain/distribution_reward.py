@@ -12,12 +12,15 @@ a cell of similar people. Answers generated too often are penalized, too rarely 
 
 Terms, each switched on by its weight in rewards.distribution:
 
-  Student1  sequence         exact activity sequence
+  Student1  sequence         activity sequence; the ones surveyed less often than
+                             sequence_min_count are counted by class (sequence_class)
             activity_count   number of activities (1 ... 9+)
   Student2  trip_mode        mode of each trip, optionally in distance-band cells
             trip_distance    distance band of each trip, in trip-purpose cells
             first_departure  hour of leaving home, in cells of the first activity
-            work_schedule    first arrival at work x total work time
+            work_arrival     first arrival at work
+            work_hours       total work time, in cells of the arrival band
+            work_schedule    the two as one pair (earlier runs)
             activity_start   arrival band of each activity, in activity-type cells
             activity_dwell   dwell band of each activity, in activity-type cells
 """
@@ -184,6 +187,18 @@ def policy_scale(policy_items: int, truth_items: int, balanced: bool) -> float:
 
 def sequence_key(sequence: list[str]) -> str:
     return "-".join(sequence)
+
+
+def sequence_class(sequence: list[str], surveyed: Counter, min_count: int) -> list[str]:
+    """The sequence itself when it was surveyed at least min_count times, else its class:
+    number of activities x whether the day has work, school or neither.
+
+    A rare sequence has almost no surveyed person in its cell, which makes its share look
+    smaller than it is; the class is common enough to compare."""
+    if surveyed[sequence_key(sequence)] >= min_count:
+        return sequence
+    purpose = next((kind for kind in ("work", "school") if kind in sequence), "neither")
+    return [f"rare:{activity_count_bucket(sequence)}:{purpose}"]
 
 
 def activity_count_bucket(sequence: list[str]) -> str:
@@ -375,6 +390,7 @@ def build_departure_rewards(
     balanced: bool = False,
     levels: tuple = LEVELS,
     counted: list[bool] | None = None,
+    bins: int = DEPARTURE_HOURS,
 ) -> list[float]:
     """First-departure reward per rollout (0 for a rollout without one).
 
@@ -382,8 +398,10 @@ def build_departure_rewards(
               generated rollout, or None for a home-only day.
     truth:    the same for each train ground-truth day that leaves home.
     Q for each rollout is counted without that rollout.
+    bins: number of values; work_hours uses the function with the arrival band as the
+    context and the band of the work time as the value.
     """
-    vocabulary = {str(hour) for hour in range(DEPARTURE_HOURS)}
+    vocabulary = {str(value) for value in range(bins)}
     p = CellDistribution(
         [(demo, hour, purpose) for demo, purpose, hour in truth], vocabulary, prior_strength, levels=levels
     )
