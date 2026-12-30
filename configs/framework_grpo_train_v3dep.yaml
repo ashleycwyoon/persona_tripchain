@@ -107,8 +107,9 @@ rewards:
   distribution:
     # Q is smoothed by the same number of people as P.
     balanced_smoothing: true
-    # People of the parent cell mixed into each cell. 160: 5-fold log-loss on the train survey.
-    prior_strength: 160.0
+    # People of the parent cell mixed into every cell. Small values whose 5-fold log-loss on the
+    # train survey is close to the best one (100: within 1.4%; mode and distance 40: within 0.1%).
+    prior_strength: 100.0
     clip: 3.0
     # Student1. scripts/run_v3_dep.sh measures these two again on its own candidates.
     sequence: 0.22
@@ -119,9 +120,9 @@ rewards:
     trip_mode: 0.45
     # Mode cells: trip distance band x demographics.
     trip_mode_cells: distance
-    trip_mode_prior_strength: 100.0
+    trip_mode_prior_strength: 40.0
     trip_distance: 0.69
-    trip_distance_prior_strength: 100.0
+    trip_distance_prior_strength: 40.0
     first_departure: 0.44
     # First arrival at work (trains the departure) and work time given the arrival (the dwell).
     work_arrival: 0.43
