@@ -21,6 +21,9 @@ rollouts change what is counted and trained on:
   --extra-rollouts      candidates drawn again: scored and trained on, left out of Q
   --reference-rollouts  Student2 answers the policy did not write (the ground truth): in the
                         Student2 group only, left out of Q and of the Student1 return
+  --calibration-rollouts  a sample of the policy an earlier round trained: adds the gap it
+                        left, log P - log Q of that sample, to every distribution reward;
+                        not trained on. Repeat the option for further rounds
   --policy-rollouts     a sample of the policy during training: moves every distribution
                         reward by log Q_then - log Q_now, not trained on
 
@@ -473,9 +476,18 @@ TERM_VARIABLE = {
 
 
 def add_distribution_rewards(
-    rows: list[dict], config: dict, targets: dict[str, dict], policy_sample: list[dict] | None = None
+    rows: list[dict],
+    config: dict,
+    targets: dict[str, dict],
+    policy_sample: list[dict] | None = None,
+    calibration_samples: list[list[dict]] | None = None,
 ) -> dict:
     """Add the population-level term to each row's returns in place.
+
+    calibration_samples: rollouts of the policies that earlier rounds trained on these rows.
+    Every term keeps its value and the gap each sample left, log P - log Q in the whole
+    population, is added to it, as calibration constants are in travel models. A share that
+    is right adds 0, so the reward that holds it there stays.
 
     policy_sample: rollouts of the current policy. Every term is then moved by the change
     of the generated share since the rows were made, log Q_then - log Q_now, both counted
@@ -486,6 +498,12 @@ def add_distribution_rewards(
     # False: an extra candidate, scored but not a sample of the policy (see the module docstring).
     counted = [bool(row.get(COUNTED, True)) for row in rows]
     terms = distribution_terms(rows, config, targets, counted)
+    for sample in calibration_samples or []:
+        gap = distribution_terms(
+            rows + sample, config, targets, [False] * len(rows) + [True] * len(sample), population=True
+        )
+        for name, values in terms.items():
+            terms[name] = [max(-clip, min(clip, value + left)) for value, left in zip(values, gap[name])]
     if policy_sample:
         then = distribution_terms(rows, config, targets, counted, population=True)
         now = distribution_terms(
@@ -631,6 +649,14 @@ def main() -> None:
         "--rescore", action="store_true", help="recompute rewards with the current reward code before grouping"
     )
     parser.add_argument(
+        "--calibration-rollouts",
+        nargs="+",
+        action="append",
+        default=[],
+        help="rollouts of the policy an earlier round trained: the gap it left to the survey is added to the "
+        "distribution rewards (repeat for each round); they are not trained on",
+    )
+    parser.add_argument(
         "--policy-rollouts",
         nargs="*",
         default=[],
@@ -675,6 +701,11 @@ def main() -> None:
         row[REFERENCE] = True
         people[str(row["person_id"])][branch_key(row)].append(row)
     policy_sample = read(args.policy_rollouts)
+    calibration_samples = [read(sources) for sources in args.calibration_rollouts]
+    if calibration_samples and policy_sample:
+        raise SystemExit("--calibration-rollouts adds to the rewards and --policy-rollouts replaces them: use one")
+    if any(not sample for sample in calibration_samples):
+        raise SystemExit("--calibration-rollouts: no usable rollouts")
 
     output_dir = Path(args.output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -694,8 +725,9 @@ def main() -> None:
             rescore(all_rows, config, targets)
         if distribution:
             # After rescoring, which would overwrite the added terms.
-            counts.update(add_distribution_rewards(all_rows, config, targets, policy_sample))
+            counts.update(add_distribution_rewards(all_rows, config, targets, policy_sample, calibration_samples))
     counts["policy_sample_rollouts"] = len(policy_sample)
+    counts["calibration_rollouts"] = [len(sample) for sample in calibration_samples]
     counts["unjudged_rollouts"] = sum(
         row.get("status") == UNJUDGED for branches in people.values() for rows in branches.values() for row in rows
     )

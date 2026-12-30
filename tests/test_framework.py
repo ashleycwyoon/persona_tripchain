@@ -1344,6 +1344,48 @@ def test_rare_sequences_share_a_class_and_get_a_reward_when_undergenerated():
     assert rewards[-1] > 0 > rewards[0]
 
 
+def test_calibration_adds_the_remaining_gap_and_keeps_the_reward(monkeypatch):
+    import importlib.util
+
+    script = Path(__file__).resolve().parents[1] / "scripts/prepare_policy_updates.py"
+    spec = importlib.util.spec_from_file_location("prepare_policy_updates", script)
+    ppu = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ppu)
+
+    demo = {"occupation": "student", "age": 20, "gender": "male"}
+
+    def row(work):
+        output = {"activity_sequence": ["home", "work", "home"] if work else ["home", "leisure", "home"]}
+        trace = {"student1": {"input": {"demographics": demo}, "output": output}}
+        return {"decision_trace": trace, "rewards": {"components": {}}, "work": work}
+
+    # The survey has 40% work days; the first candidates had 80%.
+    def terms(rows, config, targets, counted, population=False):
+        kept = [r for r, keep in zip(rows, counted) if keep]
+        share = sum(r["work"] for r in kept) / len(kept)
+        value = [math.log(0.4 / share) if r["work"] else math.log(0.6 / (1 - share)) for r in rows]
+        others = {name: [0.0] * len(rows) for name in ("activity_count", *ppu.STUDENT2_TERMS)}
+        return {"sequence": value, **others}
+
+    monkeypatch.setattr(ppu, "distribution_terms", terms)
+    config = {"rewards": {"distribution": {"sequence": 1.0, "clip": 3.0}}}
+
+    def reward(*samples):
+        rows = [row(i < 8) for i in range(10)]
+        ppu.add_distribution_rewards(rows, config, {}, None, [[row(i < n) for i in range(10)] for n in samples])
+        return rows[0]["rewards"]["components"]["distribution_sequence"]
+
+    first = reward()
+    assert first == pytest.approx(math.log(0.5))
+    # Round 1 reached the survey share: the reward that got it there is kept.
+    assert reward(4) == pytest.approx(first)
+    # Still too many work days: pushed harder; too few: pushed less.
+    assert reward(6) == pytest.approx(first + math.log(0.4 / 0.6))
+    assert reward(2) > first
+    # The gaps of two rounds add up.
+    assert reward(6, 5) == pytest.approx(first + math.log(0.4 / 0.6) + math.log(0.4 / 0.5))
+
+
 def test_work_time_is_scored_given_the_arrival():
     from tripchain.distribution_reward import WORK_LENGTH_EDGES, build_departure_rewards
 
