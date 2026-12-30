@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Paired person-level bootstrap between two rollout populations on the same people.
 
-Metrics: exact activity-sequence match, LCS F1, location (administrative dong)
+Metrics: exact activity-sequence match, LCS F1, location (administrative dong, home left out)
 and dwell within 30 minutes on LCS-matched activities, trip-mode accuracy, and
 the subgroup-mean JSDs of tripchain/population_metrics.py. Decisions are read
 from each rollout's final decision_trace, as in scripts/evaluate_population.py.
@@ -71,7 +71,9 @@ def people_for(rollouts: Path, truth: dict[str, dict]) -> dict[str, dict]:
         for pi, ti in pairs:
             if pi < len(spatial) and ti < len(target["activities"]):
                 p_item, t_item = spatial[pi], target["activities"][ti]
-                loc.append(location_key(p_item["location"]) == location_key(t_item["location"]))
+                # The home dong is in the Students' input, so home is not a location to score.
+                if pseq[pi] != "home":
+                    loc.append(location_key(p_item["location"]) == location_key(t_item["location"]))
                 if "dwell_time_min" in p_item:
                     dwell.append(abs(float(p_item["dwell_time_min"]) - float(t_item["dwell_time_min"])) <= 30)
             if 0 < pi <= len(o2.get("trip_modes") or []) and 0 < ti <= len(target.get("trip_modes") or []):
@@ -113,7 +115,7 @@ def summarize(people: list[dict]) -> dict[str, float]:
         "exact": float(np.mean([p["exact"] for p in people])),
         "lcs": float(np.mean([p["lcs"] for p in people])),
         "overlap": float(np.mean([p["overlap"] for p in people])),
-        "location": float(np.mean(flat("loc"))),
+        "location_no_home": float(np.mean(flat("loc"))),
         "dwell30": float(np.mean(flat("dwell"))),
         "trip_mode": float(np.mean(flat("mode"))),
         **{f"jsd_{k}": float(dist[k]) for k in JSD_KEYS if k in dist},

@@ -252,7 +252,7 @@ KTDB 2021 survey: keep it inside the project and follow the KTDB terms of use.
 | Key | Meaning |
 |---|---|
 | `activity_sequence_exact_accuracy`, `activity_sequence_lcs_f1_mean` | activity sequence, per person |
-| `location_dong_exact_on_lcs`, `dwell_within_30_min`, `trip_mode_accuracy_on_lcs` | decisions on matched activities, per person |
+| `location_dong_exact_on_lcs_no_home` (home stays left out), `dwell_within_30_min`, `trip_mode_accuracy_on_lcs` | decisions on matched activities, per person |
 | `feasible_rate`, `status_counts` | feasibility in the environment |
 | `distribution.population`, `distribution.subgroup_mean` | Jensen-Shannon divergence from the ground truth; lower is better |
 

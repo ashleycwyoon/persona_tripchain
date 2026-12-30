@@ -2,7 +2,7 @@
 """Evaluate one generated population against the ground truth of the same people.
 
 Individual level: exact activity-sequence match, LCS F1, and location
-(administrative dong), dwell and trip mode on LCS-matched activities.
+(administrative dong, home left out), dwell and trip mode on LCS-matched activities.
 Environment level: feasibility rate, reward component means, realized leg modes.
 Distribution level: Jensen-Shannon divergences for the whole population and
 within persona subgroups (tripchain/population_metrics.py).
@@ -188,7 +188,9 @@ def main() -> None:
                 continue
             pred_item = spatial[pi]
             true_item = target["activities"][ti]
-            location_hits.append(location_key(pred_item["location"]) == location_key(true_item["location"]))
+            # The home dong is in the Students' input, so home is not a location to score.
+            if pseq[pi] != "home":
+                location_hits.append(location_key(pred_item["location"]) == location_key(true_item["location"]))
             if "dwell_time_min" in pred_item:
                 dwell_errors.append(abs(float(pred_item["dwell_time_min"]) - float(true_item["dwell_time_min"])))
         # Per-trip main modes (when Student2 names them): trip i arrives at activity i+1.
@@ -255,7 +257,7 @@ def main() -> None:
         "activity_sequence_exact_accuracy": float(np.mean(exact)) if exact else None,
         "activity_sequence_lcs_f1_mean": float(np.mean(lcs_scores)) if lcs_scores else None,
         "activity_sequence_weighted_overlap_mean": float(np.mean(overlap_scores)) if overlap_scores else None,
-        "location_dong_exact_on_lcs": float(np.mean(location_hits)) if location_hits else None,
+        "location_dong_exact_on_lcs_no_home": float(np.mean(location_hits)) if location_hits else None,
         "dwell_median_absolute_error_min": float(np.median(dwell_errors)) if dwell_errors else None,
         "dwell_within_30_min": float(np.mean(np.asarray(dwell_errors) <= 30)) if dwell_errors else None,
         "mode_preference_top1_accuracy": float(np.mean(mode_hits)) if mode_hits else None,
@@ -311,7 +313,7 @@ def main() -> None:
     values = [
         metrics["activity_sequence_exact_accuracy"],
         metrics["activity_sequence_lcs_f1_mean"],
-        metrics["location_dong_exact_on_lcs"],
+        metrics["location_dong_exact_on_lcs_no_home"] or 0.0,
         metrics["dwell_within_30_min"],
         metrics["mode_preference_top1_accuracy"],
         metrics["feasible_rate"],
