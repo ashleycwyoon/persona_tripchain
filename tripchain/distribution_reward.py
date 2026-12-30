@@ -31,7 +31,7 @@ import math
 from collections import Counter, defaultdict
 from typing import Any, Iterable
 
-from .population_metrics import MAX_COUNT, age_bucket
+from .population_metrics import MAX_COUNT
 
 # Finest cell first; each level is backed off to the next one.
 LEVELS = (
@@ -70,11 +70,25 @@ ACTIVITY_LAYERS = {
 }
 
 
+def age_decade(age: Any) -> str:
+    """Age group of the cells: under18, 18-29, 30-39, ..., 70-79, 80plus.
+
+    The evaluation keeps its four wider groups (population_metrics.age_bucket)."""
+    age = int(age)
+    if age < 18:
+        return "under18"
+    if age < 30:
+        return "18-29"
+    if age >= 80:
+        return "80plus"
+    return f"{age // 10 * 10}-{age // 10 * 10 + 9}"
+
+
 def cell_values(demographics: dict[str, Any]) -> dict[str, str]:
     """The cell coordinates of one person (and of one trip, when it carries a distance band or a purpose)."""
     return {
         "occupation": str(demographics.get("occupation", "unknown")),
-        "age": age_bucket(demographics.get("age", 0)),
+        "age": age_decade(demographics.get("age", 0)),
         "gender": str(demographics.get("gender", "unknown")),
         "band": str(demographics.get("distance_band", "")),
         "purpose": str(demographics.get("trip_purpose", "")),

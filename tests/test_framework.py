@@ -1324,6 +1324,13 @@ def test_first_departure_reward_compares_the_end_of_the_first_stay():
     assert first_departure_reward(day(300)[:1], day(300), 60) == 0.0
 
 
+def test_reward_cells_use_ten_year_age_groups():
+    from tripchain.distribution_reward import cell_values
+
+    groups = [cell_values({"age": age})["age"] for age in (17, 18, 29, 30, 39, 40, 59, 60, 79, 80, 95)]
+    assert groups == "under18 18-29 18-29 30-39 30-39 40-49 50-59 60-69 70-79 80plus 80plus".split()
+
+
 def test_rare_sequences_share_a_class_and_get_a_reward_when_undergenerated():
     from collections import Counter
 
