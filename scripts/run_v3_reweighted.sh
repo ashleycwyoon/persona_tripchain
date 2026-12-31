@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
-# Round 3 of scripts/run_v3_two_rounds.sh, whose round 1 pushed the shares past the survey and round 2
-# past it on the other side. Both Students are trained again from the SFT adapters on the same candidates:
-#   Student1: the round 1 rewards with the distribution weights x S1_SCALE, no gap added.
-#   Student2: the round 1 rewards plus GAP_STEP of the gap round 1 left (the round 2 sample).
-# Then validation, compared with dep and round 2.
-# Every step leaves v3/round3/state/<name>.done; re-running skips finished steps.
-# Usage: bash scripts/run_v3_round3.sh
+# GRPO of both Students from the SFT adapters on the dep train candidates, with the distribution weights
+# set by one rule: the individual reward keeps S1_SHARE (Student1) and S2_SHARE (Student2) of the
+# variance of the advantage. The relative weights of the terms are those of round 1
+# (scripts/run_v3_two_rounds.sh). Then validation, compared with dep and round 2.
+# Every step leaves v3/reweighted/state/<name>.done; re-running skips finished steps.
+# Usage: bash scripts/run_v3_reweighted.sh
 # Needs GPUs 0 and 1 and GraphHopper. Environment: PYTHON, DATA_HOME, OUTPUT_HOME, HF_HUB_CACHE.
 set -uo pipefail
 
@@ -15,8 +14,8 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 PY="${PYTHON:-python}"
 RUNS="${OUTPUT_HOME:-$HOME/outputs}/tripchain_1030"; DATA="${DATA_HOME:-$HOME/data}/tripchain_1030"
 V3="$RUNS/v3"; DEP="$V3/dep"; R1="$V3/round1"; R2="$V3/round2"
-TRAIN_CFG="$R1/train_config.yaml"; CFG=configs/framework_v3dep_validation.yaml
-S1_SCALE="${S1_SCALE:-0.7}"; GAP_STEP="${GAP_STEP:-0.3333}"; N=2653; GT=$DATA/processed_v3/validation/ground_truth_tripmode.jsonl
+BASE_CFG="$R1/train_config.yaml"; OUT="$V3/reweighted"; TRAIN_CFG="$OUT/train_config.yaml"; CFG=configs/framework_v3dep_validation.yaml
+S1_SHARE="${S1_SHARE:-0.7}"; S2_SHARE="${S2_SHARE:-0.5}"; N=2653; GT=$DATA/processed_v3/validation/ground_truth_tripmode.jsonl
 SFT1="$RUNS/runs/student1_v3_sft/final"; SFT2="$RUNS/runs/student2_v3dep_sft/final"; LOCK="$V3/.rollout.lock"
 export INFERENCE_CPU_THREADS="${INFERENCE_CPU_THREADS:-4}" PYTHONUNBUFFERED=1
 ROLLS=("$DEP"/grpo_train/s1_seed*/s2_sample*/rollouts.jsonl)
@@ -45,22 +44,29 @@ train() {  # both Students at once, one per GPU
   wait "$s2"
   [ -e "$OUT/state/grpo_student1.done" ] && [ -e "$OUT/state/grpo_student2.done" ]
 }
-scaled_config() {  # the round 1 config with the Student1 distribution weights x S1_SCALE
-  $PY - "$TRAIN_CFG" "$OUT/train_config_s1.yaml" "$S1_SCALE" <<'PY'
-import re, sys
-text = open(sys.argv[1]).read()
-for name in ("sequence", "activity_count"):
-    pattern = rf"^    {name}: ([0-9.]+)$"
-    assert len(re.findall(pattern, text, flags=re.M)) == 1, name
-    text = re.sub(pattern, lambda m: f"    {name}: {float(m[1]) * float(sys.argv[3]):.3f}", text, flags=re.M)
-    print(name, re.findall(pattern, text, flags=re.M)[0])
-open(sys.argv[2], "w").write(text)
-PY
+set_shares() {  # scales each Student's distribution weights to its individual share
+  local m="$PY scripts/measure_distribution_weights.py ${ROLLS[*]} --weights-from-config --config"
+  $m "$BASE_CFG" > "$OUT/shares_before.json" || return 1
+  $PY - "$OUT/shares_before.json" "$BASE_CFG" "$TRAIN_CFG" "$S1_SHARE" "$S2_SHARE" <<'PY' || return 1
+import json, math, re, sys
+before = json.load(open(sys.argv[1]))["individual_share"]
+text = open(sys.argv[2]).read()
+terms = {
+    "student1": ("sequence", "activity_count"),
+    "student2": ("trip_mode", "trip_distance", "first_departure", "work_arrival", "work_hours", "activity_dwell"),
 }
-take_updates() {  # each Student's records from its own scoring
-  mv "$OUT/updates_s1/student1_updates.jsonl" "$OUT/updates/student1_updates.jsonl" \
-    && mv "$OUT/updates_s2/student2_updates.jsonl" "$OUT/updates/student2_updates.jsonl" \
-    && rm -r "$OUT/updates_s1" "$OUT/updates_s2"
+for (student, names), target in zip(terms.items(), map(float, sys.argv[4:6])):
+    share = before[student]
+    scale = math.sqrt(share * (1 - target) / (target * (1 - share)))
+    for name in names:
+        pattern = rf"^    {name}: ([0-9.]+)$"
+        text, count = re.subn(pattern, lambda m: f"    {name}: {float(m[1]) * scale:.3f}", text, flags=re.M)
+        assert count == 1, name
+    print(student, f"individual share {share:.3f} -> {target}, weights x {scale:.3f}")
+open(sys.argv[3], "w").write(text)
+PY
+  $m "$TRAIN_CFG" > "$OUT/shares_after.json" || return 1
+  $PY -c "import json,sys; d=json.load(open(sys.argv[1])); print('after', d['individual_share'], d['configured_weights'])" "$OUT/shares_after.json"
 }
 validate() {  # label, earlier rollouts, earlier label
   local d="$OUT/new_s1_new_s2" a1="$OUT/grpo/student1/final" a2="$OUT/grpo/student2/final"; mkdir -p "$d"
@@ -82,21 +88,17 @@ validate() {  # label, earlier rollouts, earlier label
     --labels "$3,$1" --workers 8 --output "$OUT/analysis/bootstrap_$3_vs_$1.json"
 }
 
-OUT="$V3/round3"; mkdir -p "$OUT/state" "$OUT/logs" "$OUT/updates" "$OUT/analysis"; rm -f "$OUT/state/FAILED"
-echo "round 3 -> $OUT ($(date))"
-[ -e "$TRAIN_CFG" ] && [ -e "$R2/sample/rollouts.jsonl" ] || { echo "run both rounds of scripts/run_v3_two_rounds.sh first"; exit 2; }
-step scaled_config scaled_config || return 1
-step prep_student1 $PY scripts/prepare_policy_updates.py "${ROLLS[@]}" --output-dir "$OUT/updates_s1" \
-  --min-group-size 2 --config "$OUT/train_config_s1.yaml" --rescore || return 1
-step prep_student2 $PY scripts/prepare_policy_updates.py "${ROLLS[@]}" --output-dir "$OUT/updates_s2" \
-  --calibration-rollouts "$R2/sample/rollouts.jsonl" --calibration-step "$GAP_STEP" \
+mkdir -p "$OUT/state" "$OUT/logs" "$OUT/updates" "$OUT/analysis"; rm -f "$OUT/state/FAILED"
+echo "reweighted -> $OUT ($(date))"
+[ -e "$BASE_CFG" ] || { echo "run scripts/run_v3_two_rounds.sh first: no $BASE_CFG"; exit 2; }
+step set_shares set_shares || return 1
+step prep_updates $PY scripts/prepare_policy_updates.py "${ROLLS[@]}" --output-dir "$OUT/updates" \
   --min-group-size 2 --config "$TRAIN_CFG" --rescore || return 1
-step take_updates take_updates || return 1
 train || return 1
-validate round3 "$DEP/new_s1_new_s2/rollouts.jsonl" dep || return 1
+validate reweighted "$DEP/new_s1_new_s2/rollouts.jsonl" dep || return 1
 step boot_round2 $PY scripts/bootstrap_pair.py --truth "$GT" --a "$R2/new_s1_new_s2/rollouts.jsonl" \
-  --b "$OUT/new_s1_new_s2/rollouts.jsonl" --labels "round2,round3" --workers 8 \
-  --output "$OUT/analysis/bootstrap_round2_vs_round3.json" || return 1
-echo "round 3 finished ($(date))"
+  --b "$OUT/new_s1_new_s2/rollouts.jsonl" --labels "round2,reweighted" --workers 8 \
+  --output "$OUT/analysis/bootstrap_round2_vs_reweighted.json" || return 1
+echo "reweighted finished ($(date))"
 }
 main "$@"; exit $?
