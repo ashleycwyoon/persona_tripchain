@@ -23,7 +23,8 @@ rollouts change what is counted and trained on:
                         Student2 group only, left out of Q and of the Student1 return
   --calibration-rollouts  a sample of the policy an earlier round trained: adds the gap it
                         left, log P - log Q of that sample, to every distribution reward;
-                        not trained on. Repeat the option for further rounds
+                        not trained on. Repeat the option for further rounds;
+                        --calibration-step adds only a share of the gap
   --policy-rollouts     a sample of the policy during training: moves every distribution
                         reward by log Q_then - log Q_now, not trained on
 
@@ -481,13 +482,15 @@ def add_distribution_rewards(
     targets: dict[str, dict],
     policy_sample: list[dict] | None = None,
     calibration_samples: list[list[dict]] | None = None,
+    calibration_step: float = 1.0,
 ) -> dict:
     """Add the population-level term to each row's returns in place.
 
     calibration_samples: rollouts of the policies that earlier rounds trained on these rows.
     Every term keeps its value and the gap each sample left, log P - log Q in the whole
     population, is added to it, as calibration constants are in travel models. A share that
-    is right adds 0, so the reward that holds it there stays.
+    is right adds 0, so the reward that holds it there stays. calibration_step: the share of
+    the gap that is added; the shares react strongly, and the whole gap overshot.
 
     policy_sample: rollouts of the current policy. Every term is then moved by the change
     of the generated share since the rows were made, log Q_then - log Q_now, both counted
@@ -503,7 +506,7 @@ def add_distribution_rewards(
             rows + sample, config, targets, [False] * len(rows) + [True] * len(sample), population=True
         )
         for name, values in terms.items():
-            terms[name] = [max(-clip, min(clip, value + left)) for value, left in zip(values, gap[name])]
+            terms[name] = [max(-clip, min(clip, value + calibration_step * left)) for value, left in zip(values, gap[name])]
     if policy_sample:
         then = distribution_terms(rows, config, targets, counted, population=True)
         now = distribution_terms(
@@ -656,6 +659,7 @@ def main() -> None:
         help="rollouts of the policy an earlier round trained: the gap it left to the survey is added to the "
         "distribution rewards (repeat for each round); they are not trained on",
     )
+    parser.add_argument("--calibration-step", type=float, default=1.0, help="share of the gap that is added")
     parser.add_argument(
         "--policy-rollouts",
         nargs="*",
@@ -725,7 +729,11 @@ def main() -> None:
             rescore(all_rows, config, targets)
         if distribution:
             # After rescoring, which would overwrite the added terms.
-            counts.update(add_distribution_rewards(all_rows, config, targets, policy_sample, calibration_samples))
+            counts.update(
+                add_distribution_rewards(
+                    all_rows, config, targets, policy_sample, calibration_samples, args.calibration_step
+                )
+            )
     counts["policy_sample_rollouts"] = len(policy_sample)
     counts["calibration_rollouts"] = [len(sample) for sample in calibration_samples]
     counts["unjudged_rollouts"] = sum(

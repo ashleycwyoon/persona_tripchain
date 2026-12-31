@@ -1377,9 +1377,9 @@ def test_calibration_adds_the_remaining_gap_and_keeps_the_reward(monkeypatch):
     monkeypatch.setattr(ppu, "distribution_terms", terms)
     config = {"rewards": {"distribution": {"sequence": 1.0, "clip": 3.0}}}
 
-    def reward(*samples):
+    def reward(*samples, step=1.0):
         rows = [row(i < 8) for i in range(10)]
-        ppu.add_distribution_rewards(rows, config, {}, None, [[row(i < n) for i in range(10)] for n in samples])
+        ppu.add_distribution_rewards(rows, config, {}, None, [[row(i < n) for i in range(10)] for n in samples], step)
         return rows[0]["rewards"]["components"]["distribution_sequence"]
 
     first = reward()
@@ -1389,6 +1389,7 @@ def test_calibration_adds_the_remaining_gap_and_keeps_the_reward(monkeypatch):
     # Still too many work days: pushed harder; too few: pushed less.
     assert reward(6) == pytest.approx(first + math.log(0.4 / 0.6))
     assert reward(2) > first
+    assert reward(6, step=0.5) == pytest.approx(first + 0.5 * math.log(0.4 / 0.6))
     # The gaps of two rounds add up.
     assert reward(6, 5) == pytest.approx(first + math.log(0.4 / 0.6) + math.log(0.4 / 0.5))
 
