@@ -5,8 +5,8 @@
 P is the share of x in the train ground truth, Q the share the policy generates, both within
 a cell of similar people. Answers generated too often are penalized, too rarely rewarded.
 
-- Small cells are smoothed towards their parent (e.g. occupation x age x gender ->
-  occupation x age -> occupation -> everyone); the root has an add-epsilon floor.
+- Small cells are smoothed towards their parent (e.g. occupation x age ->
+  occupation -> everyone); the root has an add-epsilon floor.
 - Q is counted from the rollouts being scored, without the sample itself (leave-one-out).
 - balanced=True smooths Q by the same number of people as P.
 
@@ -31,11 +31,12 @@ import math
 from collections import Counter, defaultdict
 from typing import Any, Iterable
 
-from .population_metrics import MAX_COUNT
+from .population_metrics import MAX_COUNT, age_bucket
 
 # Finest cell first; each level is backed off to the next one.
+# Gender is left out except for the mode: its cells were small, and the sign of a reward then
+# depended on which half of the survey it was counted from (first departure: 18% -> 9%).
 LEVELS = (
-    ("occupation", "age", "gender"),
     ("occupation", "age"),
     ("occupation",),
     (),
@@ -50,8 +51,7 @@ MODE_DISTANCE_LEVELS = (
 )
 # Trip distance band; "purpose" is read from demographics["trip_purpose"].
 DISTANCE_LEVELS = (
-    ("purpose", "occupation", "age", "gender"),
-    ("purpose", "age", "gender"),
+    ("purpose", "occupation", "age"),
     ("purpose", "age"),
     ("purpose",),
     (),
@@ -61,34 +61,20 @@ DISTANCE_LEVELS = (
 # occupation (hundreds to thousands of people), "population" from everyone, which sees a
 # shift that every small cell shares and none of them can tell from noise. The activity
 # type (and the first activity of the first departure) stays in every layer.
-DEMOGRAPHIC_LAYERS = {"cell": LEVELS, "occupation": LEVELS[2:], "population": LEVELS[3:]}
+DEMOGRAPHIC_LAYERS = {"cell": LEVELS, "occupation": LEVELS[1:], "population": LEVELS[-1:]}
 MODE_DISTANCE_POPULATION = MODE_DISTANCE_LEVELS[3:]
 ACTIVITY_LAYERS = {
     "cell": DISTANCE_LEVELS,
     "occupation": (("purpose", "occupation"), ("purpose",), ()),
-    "population": DISTANCE_LEVELS[3:],
+    "population": DISTANCE_LEVELS[-2:],
 }
-
-
-def age_decade(age: Any) -> str:
-    """Age group of the cells: under18, 18-29, 30-39, ..., 70-79, 80plus.
-
-    The evaluation keeps its four wider groups (population_metrics.age_bucket)."""
-    age = int(age)
-    if age < 18:
-        return "under18"
-    if age < 30:
-        return "18-29"
-    if age >= 80:
-        return "80plus"
-    return f"{age // 10 * 10}-{age // 10 * 10 + 9}"
 
 
 def cell_values(demographics: dict[str, Any]) -> dict[str, str]:
     """The cell coordinates of one person (and of one trip, when it carries a distance band or a purpose)."""
     return {
         "occupation": str(demographics.get("occupation", "unknown")),
-        "age": age_decade(demographics.get("age", 0)),
+        "age": age_bucket(demographics.get("age", 0)),
         "gender": str(demographics.get("gender", "unknown")),
         "band": str(demographics.get("distance_band", "")),
         "purpose": str(demographics.get("trip_purpose", "")),

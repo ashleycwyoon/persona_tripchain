@@ -1354,11 +1354,13 @@ def test_first_departure_reward_compares_the_end_of_the_first_stay():
     assert first_departure_reward(day(300)[:1], day(300), 60) == 0.0
 
 
-def test_reward_cells_use_ten_year_age_groups():
-    from tripchain.distribution_reward import cell_values
+def test_only_the_mode_cells_use_gender():
+    from tripchain.distribution_reward import DISTANCE_LEVELS, LEVELS, MODE_DISTANCE_LEVELS, cell_keys
 
-    groups = [cell_values({"age": age})["age"] for age in (17, 18, 29, 30, 39, 40, 59, 60, 79, 80, 95)]
-    assert groups == "under18 18-29 18-29 30-39 30-39 40-49 50-59 60-69 70-79 80plus 80plus".split()
+    man, woman = ({"occupation": "student", "age": 20, "gender": gender} for gender in ("male", "female"))
+    assert cell_keys(man, "work", LEVELS) == cell_keys(woman, "work", LEVELS)
+    assert cell_keys(man, None, DISTANCE_LEVELS) == cell_keys(woman, None, DISTANCE_LEVELS)
+    assert cell_keys(man, None, MODE_DISTANCE_LEVELS) != cell_keys(woman, None, MODE_DISTANCE_LEVELS)
 
 
 def test_rare_sequences_share_a_class_and_get_a_reward_when_undergenerated():

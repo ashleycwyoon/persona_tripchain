@@ -181,7 +181,7 @@ def distribution_terms(
     activity and the distance band stay)."""
     settings = config["rewards"]["distribution"]
     origin = float(config["scheduling"]["day_origin_hour"])
-    sequence_levels = LEVELS[3:] if population else LEVELS
+    sequence_levels = LEVELS[-1:] if population else LEVELS
     mode_levels = MODE_DISTANCE_POPULATION if population else MODE_DISTANCE_LEVELS
     activity_levels = ACTIVITY_LAYERS["population"] if population else DISTANCE_LEVELS
     people = rows_by_id(resolve(config["paths"]["test_demographics"]))
@@ -517,9 +517,9 @@ def add_distribution_rewards(
                 max(-clip, min(clip, value + new - old)) for value, new, old in zip(values, now[name], then[name])
             ]
 
-    def cell(row: dict) -> tuple[str, str, str]:
+    def cell(row: dict) -> tuple[str, str]:
         values = cell_values(row["decision_trace"]["student1"]["input"]["demographics"])
-        return values["occupation"], values["age"], values["gender"]
+        return values["occupation"], values["age"]
 
     if int(settings.get("sequence_min_count", 0)):
         # A sequence nobody was surveyed with would share the reward of its rare class. It gets

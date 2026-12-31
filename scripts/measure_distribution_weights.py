@@ -111,7 +111,7 @@ def main() -> None:
     names += [f"distribution_{name}" for name in extra]
     # Cell means over all rollouts, as add_distribution_rewards() centers the terms.
     cell_of = {id(r): ppu.cell_values(r["decision_trace"]["student1"]["input"]["demographics"]) for r in rows}
-    cell_of = {key: (v["occupation"], v["age"], v["gender"]) for key, v in cell_of.items()}
+    cell_of = {key: (v["occupation"], v["age"]) for key, v in cell_of.items()}
     totals: dict[tuple, list[float]] = defaultdict(lambda: [0.0, 0.0])
     for r in rows:
         for name in names:

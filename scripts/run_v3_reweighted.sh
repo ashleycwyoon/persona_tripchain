@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # GRPO of both Students from the SFT adapters on the dep train candidates, with the distribution weights
 # set by one rule: the individual reward keeps S1_SHARE (Student1) and S2_SHARE (Student2) of the
-# variance of the advantage. The relative weights of the terms are those of round 1
-# (scripts/run_v3_two_rounds.sh). Then validation, compared with dep and round 2.
+# variance of the advantage. Student1's two terms get the same spread; the relative weights of Student2's
+# terms are those of configs/framework_grpo_train_v3dep.yaml. Then validation, compared with dep and
+# round 2 of scripts/run_v3_two_rounds.sh.
 # Every step leaves v3/reweighted/state/<name>.done; re-running skips finished steps.
 # Usage: bash scripts/run_v3_reweighted.sh
 # Needs GPUs 0 and 1 and GraphHopper. Environment: PYTHON, DATA_HOME, OUTPUT_HOME, HF_HUB_CACHE.
@@ -13,8 +14,8 @@ main() {
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 PY="${PYTHON:-python}"
 RUNS="${OUTPUT_HOME:-$HOME/outputs}/tripchain_1030"; DATA="${DATA_HOME:-$HOME/data}/tripchain_1030"
-V3="$RUNS/v3"; DEP="$V3/dep"; R1="$V3/round1"; R2="$V3/round2"
-BASE_CFG="$R1/train_config.yaml"; OUT="$V3/reweighted"; TRAIN_CFG="$OUT/train_config.yaml"; CFG=configs/framework_v3dep_validation.yaml
+V3="$RUNS/v3"; DEP="$V3/dep"; R2="$V3/round2"
+BASE_CFG=configs/framework_grpo_train_v3dep.yaml; OUT="$V3/reweighted"; TRAIN_CFG="$OUT/train_config.yaml"; CFG=configs/framework_v3dep_validation.yaml
 S1_SHARE="${S1_SHARE:-0.7}"; S2_SHARE="${S2_SHARE:-0.5}"; N=2653; GT=$DATA/processed_v3/validation/ground_truth_tripmode.jsonl
 SFT1="$RUNS/runs/student1_v3_sft/final"; SFT2="$RUNS/runs/student2_v3dep_sft/final"; LOCK="$V3/.rollout.lock"
 export INFERENCE_CPU_THREADS="${INFERENCE_CPU_THREADS:-4}" PYTHONUNBUFFERED=1
@@ -45,29 +46,45 @@ train() {  # both Students at once, one per GPU
   [ -e "$OUT/state/grpo_student1.done" ] && [ -e "$OUT/state/grpo_student2.done" ]
 }
 set_shares() {  # scales each Student's distribution weights to its individual share
-  local m="$PY scripts/measure_distribution_weights.py ${ROLLS[*]} --weights-from-config --config"
-  $m "$BASE_CFG" > "$OUT/shares_before.json" || return 1
-  $PY - "$OUT/shares_before.json" "$BASE_CFG" "$TRAIN_CFG" "$S1_SHARE" "$S2_SHARE" <<'PY' || return 1
-import json, math, re, sys
-before = json.load(open(sys.argv[1]))["individual_share"]
-text = open(sys.argv[2]).read()
-terms = {
-    "student1": ("sequence", "activity_count"),
-    "student2": ("trip_mode", "trip_distance", "first_departure", "work_arrival", "work_hours", "activity_dwell"),
-}
-for (student, names), target in zip(terms.items(), map(float, sys.argv[4:6])):
-    share = before[student]
-    scale = math.sqrt(share * (1 - target) / (target * (1 - share)))
-    for name in names:
-        pattern = rf"^    {name}: ([0-9.]+)$"
-        text, count = re.subn(pattern, lambda m: f"    {name}: {float(m[1]) * scale:.3f}", text, flags=re.M)
-        assert count == 1, name
-    print(student, f"individual share {share:.3f} -> {target}, weights x {scale:.3f}")
-open(sys.argv[3], "w").write(text)
-PY
-  $m "$TRAIN_CFG" > "$OUT/shares_after.json" || return 1
+  local measure="$PY scripts/measure_distribution_weights.py ${ROLLS[*]} --weights-from-config --config"
+  $measure "$BASE_CFG" > "$OUT/weights_measure.json" || return 1
+  $PY - equal "$OUT/weights_measure.json" "$BASE_CFG" "$OUT/equal_spread.yaml" <<<"$EDIT" || return 1
+  $measure "$OUT/equal_spread.yaml" > "$OUT/shares_before.json" || return 1
+  $PY - share "$OUT/shares_before.json" "$OUT/equal_spread.yaml" "$TRAIN_CFG" "$S1_SHARE" "$S2_SHARE" <<<"$EDIT" || return 1
+  $measure "$TRAIN_CFG" > "$OUT/shares_after.json" || return 1
   $PY -c "import json,sys; d=json.load(open(sys.argv[1])); print('after', d['individual_share'], d['configured_weights'])" "$OUT/shares_after.json"
 }
+read -r -d '' EDIT <<'PY' || true
+import json, math, re, sys
+kind, measured, source, output = sys.argv[1:5]
+measured = json.load(open(measured))
+text = open(source).read()
+# Only the distribution block: rewards.weights has a trip_mode of its own.
+start = text.index("\n  distribution:")
+end = re.compile(r"^  \w", re.M).search(text, start + len("\n  distribution:")).start()
+block = text[start:end]
+def put(name, change):
+    global block
+    block, count = re.subn(
+        rf"^    {name}: ([0-9.]+)$", lambda m: f"    {name}: {change(float(m[1])):.3f}", block, flags=re.M
+    )
+    assert count == 1, name
+if kind == "equal":
+    for name in ("sequence", "activity_count"):
+        put(name, lambda _: measured["weights"][name])
+else:
+    terms = {
+        "student1": ("sequence", "activity_count"),
+        "student2": ("trip_mode", "trip_distance", "first_departure", "work_arrival", "work_hours", "activity_dwell"),
+    }
+    for (student, names), target in zip(terms.items(), map(float, sys.argv[5:7])):
+        share = measured["individual_share"][student]
+        scale = math.sqrt(share * (1 - target) / (target * (1 - share)))
+        for name in names:
+            put(name, lambda weight: weight * scale)
+        print(student, f"individual share {share:.3f} -> {target}, weights x {scale:.3f}")
+open(output, "w").write(text[:start] + block + text[end:])
+PY
 validate() {  # label, earlier rollouts, earlier label
   local d="$OUT/new_s1_new_s2" a1="$OUT/grpo/student1/final" a2="$OUT/grpo/student2/final"; mkdir -p "$d"
   step val_s1 $PY scripts/run_student_inference_2gpu.py student1 --config "$CFG" --gpus 0,1 --batch-size 32 \
@@ -90,7 +107,6 @@ validate() {  # label, earlier rollouts, earlier label
 
 mkdir -p "$OUT/state" "$OUT/logs" "$OUT/updates" "$OUT/analysis"; rm -f "$OUT/state/FAILED"
 echo "reweighted -> $OUT ($(date))"
-[ -e "$BASE_CFG" ] || { echo "run scripts/run_v3_two_rounds.sh first: no $BASE_CFG"; exit 2; }
 step set_shares set_shares || return 1
 step prep_updates $PY scripts/prepare_policy_updates.py "${ROLLS[@]}" --output-dir "$OUT/updates" \
   --min-group-size 2 --config "$TRAIN_CFG" --rescore || return 1
