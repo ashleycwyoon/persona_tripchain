@@ -324,8 +324,22 @@ def optimize_chain(
                         {"specified_mode": specified, "mode_fallback": False},
                         mode_cost=0.0,
                     )
+                    other = {"bus": "subway", "subway": "bus"}.get(routing_mode)
+                    if not added and other and optimization.get("transit_substitute", False):
+                        # GraphHopper returns the quickest transit paths only, so a subway path is
+                        # missing wherever a bus is quicker (10% of the surveyed subway trips).
+                        # Its other transit path then stands for the trip, without a violation.
+                        added, found = expand(
+                            destination,
+                            [other],
+                            lambda _mode: [traveler],
+                            0.0,
+                            {"specified_mode": specified, "mode_fallback": False, "transit_substitute": True},
+                            mode_cost=0.0,
+                        )
                     if not added:
                         stats["mode_fallback_transitions"] += 1
+                        first = len(next_states)
                         _, fallback_found = expand(
                             destination,
                             modes,
@@ -334,6 +348,9 @@ def optimize_chain(
                             {"specified_mode": specified, "mode_fallback": True},
                         )
                         found = found or fallback_found
+                        if optimization.get("fallback_fastest", False) and len(next_states) > first:
+                            # Not by the person's mode ranking alone, which can pick hours of walking.
+                            next_states[first:] = [min(next_states[first:], key=lambda state: state.arrival_min)]
                 else:
                     _, found = expand(destination, modes, ranked_roles, 0.0, None)
                 if not found:

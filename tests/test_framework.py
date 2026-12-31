@@ -959,6 +959,36 @@ def test_unrealizable_trip_mode_falls_back_and_counts_as_mode_violation():
     assert _violations(selected, stats)["mode_count"] == 1
 
 
+def test_a_bus_path_stands_for_a_missing_subway_path_and_fallbacks_are_the_quickest():
+    class BusOnly(FakeClient):
+        def routes(self, origin, destination, mode, departure_min):
+            return [] if mode == "subway" else super().routes(origin, destination, mode, departure_min)
+
+    class NoTransit(FakeClient):
+        def routes(self, origin, destination, mode, departure_min):
+            return [] if mode in ("subway", "bus") else super().routes(origin, destination, mode, departure_min)
+
+    record = {
+        "person_id": "p",
+        "demographics": {"can_drive": "no"},
+        "activity_sequence": ["home", "work"],
+        "location_dwell_by_activity": [{"dwell_time_min": 60}, {"dwell_time_min": 60}],
+        "trip_modes": ["subway"],
+    }
+    config = optimizer_config(["walk", "bike", "bus", "subway", "car"])
+    config["optimization"].update(transit_substitute=True, fallback_fastest=True)
+    layers = [[poi("h")], [poi("w")]]
+    leg = optimize_chain(record, layers, BusOnly(), config)[0]["edges"][0]
+    assert (leg["mode"], leg["mode_fallback"], leg["travel_time_min"]) == ("subway", False, 20.0)
+    assert leg["transit_substitute"] is True
+    # Without any transit path it is a violation, replaced by the car (8 min), not the walk (30 min).
+    leg = optimize_chain(record, layers, NoTransit(), config)[0]["edges"][0]
+    assert leg["mode_fallback"] is True and leg["travel_time_min"] == 8.0
+    # Configs without the switches keep the violation.
+    config["optimization"].update(transit_substitute=False, fallback_fastest=False)
+    assert optimize_chain(record, layers, BusOnly(), config)[0]["edges"][0]["mode_fallback"] is True
+
+
 def test_main_mode_is_the_longest_vehicle_stage():
     from tripchain.trip_modes import main_mode, mode_preference_from_trips
 

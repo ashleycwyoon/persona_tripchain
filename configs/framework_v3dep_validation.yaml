@@ -79,6 +79,10 @@ optimization:
   exact_candidate_attempts: 8
   # A leg whose Student2 mode cannot be routed falls back to the ranked search at this cost.
   mode_fallback_penalty: 2.0
+  # A bus path stands for a subway trip (or the reverse) when GraphHopper returns only that one.
+  transit_substitute: true
+  # The replacement for a mode that cannot be routed is the quickest one.
+  fallback_fastest: true
 
 rewards:
   weights:

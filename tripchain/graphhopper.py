@@ -26,6 +26,21 @@ def _distance_m(origin: dict[str, Any], destination: dict[str, Any]) -> float:
     return 6_371_000.0 * math.hypot(x, lat2 - lat1)
 
 
+def _ridden_km(legs: list[dict[str, Any]]) -> float:
+    """Kilometres ridden on the transit legs, along their stops. GraphHopper's path distance
+    counts only the walking legs."""
+    total = 0.0
+    for leg in legs:
+        if leg.get("type") != "pt":
+            continue
+        points = [
+            {"longitude": point[0], "latitude": point[1]}
+            for point in (leg.get("geometry") or {}).get("coordinates") or []
+        ]
+        total += sum(_distance_m(a, b) for a, b in zip(points, points[1:])) / 1000.0
+    return total
+
+
 class RoutingUnavailable(RuntimeError):
     """GraphHopper did not answer (timeout, connection or server error).
 
@@ -231,7 +246,7 @@ class GraphHopperClient:
                     "mode": mode,
                     "routing_profile": mode,
                     **self._timed(mode, float(path.get("time", 0.0) or 0.0) / 60000.0),
-                    "distance_km": float(path.get("distance", 0.0) or 0.0) / 1000.0,
+                    "distance_km": float(path.get("distance", 0.0) or 0.0) / 1000.0 + _ridden_km(legs),
                     "transfer_count": max(0, int(path.get("transfers", 0) or 0)),
                     "transit_route_ids": route_ids,
                     "travel_time_source": "graphhopper",
