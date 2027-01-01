@@ -243,10 +243,16 @@ class GraphHopperClient:
                 self._cache_put(pt_key, paths)
             blocked = self.blocked_route_types.get(mode)
             if paths and blocked and not any(_rides(path, mode) for path in paths):
-                # The shared answer holds only the quickest paths: where a bus is quicker it has no
-                # subway path. Ask again without the other mode's vehicles. Not asked when there is
-                # one already: the added paths were slower than the surveyed trips.
+                # The chosen mode is routed even when it is not the quickest. The shared answer
+                # holds only the quickest paths, so ask again without the other mode's vehicles,
+                # then for every path of the next hour (a bus to the station, for example).
                 paths = self._fetch(f"{url}&pt.blocked_route_types={int(blocked)}")
+                if not any(_rides(path, mode) for path in paths):
+                    hour = params[:-3] + [("pt.profile_duration", "PT60M"), ("pt.limit_solutions", 50)] + params[-2:]
+                    found = [
+                        path for path in self._fetch(f"{self.base_url}{endpoint}?{urlencode(hour)}") if _rides(path, mode)
+                    ]
+                    paths = sorted(found, key=lambda path: float(path.get("time", 0.0) or 0.0))[:1]
         else:
             paths = self._fetch(url)
 

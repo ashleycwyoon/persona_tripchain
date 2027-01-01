@@ -48,6 +48,9 @@ graphhopper:
   timezone_offset: "+09:00"
   timeout_sec: 30
   max_cache_entries: 20000
+  # A bus or subway trip is routed in its own mode, also where the other is quicker: GTFS route
+  # types left out for each mode, as a bit mask (bus 0, 3, 5; rail 1, 2, 4, 6; air 7).
+  blocked_route_types: {bus: 214, subway: 169}
   modes: [walk, bike, bus, subway, car]
   bike_walk_speedup: 3.0
   # travel time = intercept_min + slope x routed time, per routing mode, fitted to the KTDB
@@ -79,7 +82,7 @@ optimization:
   exact_candidate_attempts: 8
   # A leg whose Student2 mode cannot be routed falls back to the ranked search at this cost.
   mode_fallback_penalty: 2.0
-  # A bus path stands for a subway trip (or the reverse) when GraphHopper returns only that one.
+  # A bus path stands for a subway trip (or the reverse) where the trip has no path of its own mode.
   transit_substitute: true
   # The replacement for a mode that cannot be routed is the quickest one.
   fallback_fastest: true

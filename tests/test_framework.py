@@ -989,6 +989,42 @@ def test_a_bus_path_stands_for_a_missing_subway_path_and_fallbacks_are_the_quick
     assert optimize_chain(record, layers, BusOnly(), config)[0]["edges"][0]["mode_fallback"] is True
 
 
+def test_a_subway_trip_is_routed_by_subway_where_the_bus_is_quicker():
+    from tripchain.graphhopper import GraphHopperClient
+
+    def path(minutes, *routes):
+        ride = [{"type": "pt", "route_id": route, "geometry": {"coordinates": [[127.0, 37.5], [127.1, 37.5]]}} for route in routes]
+        return {"time": minutes * 60000, "distance": 500.0, "transfers": len(routes) - 1, "legs": ride}
+
+    def client(answers, **extra):
+        value = GraphHopperClient({"base_url": "http://x", "service_date": "2026-08-06", "timezone_offset": "+09:00", "timeout_sec": 30, **extra})
+        asked = []
+
+        def fetch(url):
+            kind = "blocked" if "blocked_route_types=169" in url else "hour" if "profile_duration" in url else "shared"
+            asked.append(kind)
+            return answers.get(kind, [])
+
+        value._fetch = fetch
+        return value, asked
+
+    here, there = poi("a"), {"poi_id": "b", "latitude": 37.5, "longitude": 127.1}
+    masks = {"blocked_route_types": {"bus": 214, "subway": 169}}
+    quick_bus = [path(20, "BR_1")]
+    value, asked = client({"shared": quick_bus, "blocked": [path(35, "RR_2")]}, **masks)
+    route = value.routes(here, there, "subway", 480)[0]
+    assert (route["travel_time_min"], route["transit_route_ids"], asked) == (35.0, ["RR_2"], ["shared", "blocked"])
+    assert route["distance_km"] > 8  # the ride, not only the walk to the station
+    # Only reachable with a bus to the station: the quickest such path of the next hour.
+    value, asked = client({"shared": quick_bus, "hour": [path(50, "BR_1", "RR_2"), path(40, "BR_3", "RR_2")]}, **masks)
+    assert value.routes(here, there, "subway", 480)[0]["travel_time_min"] == 40.0 and asked[-1] == "hour"
+    # Not asked again when there is one already, nor without the setting.
+    value, asked = client({"shared": [path(30, "RR_2")]}, **masks)
+    assert value.routes(here, there, "subway", 480) and asked == ["shared"]
+    value, asked = client({"shared": quick_bus})
+    assert value.routes(here, there, "subway", 480) == [] and asked == ["shared"]
+
+
 def test_main_mode_is_the_longest_vehicle_stage():
     from tripchain.trip_modes import main_mode, mode_preference_from_trips
 

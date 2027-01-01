@@ -326,9 +326,8 @@ def optimize_chain(
                     )
                     other = {"bus": "subway", "subway": "bus"}.get(routing_mode)
                     if not added and other and optimization.get("transit_substitute", False):
-                        # GraphHopper returns the quickest transit paths only, so a subway path is
-                        # missing wherever a bus is quicker (10% of the surveyed subway trips).
-                        # Its other transit path then stands for the trip, without a violation.
+                        # No path in this mode although the trip can be made by transit: the other
+                        # transit path stands for it, without a violation.
                         added, found = expand(
                             destination,
                             [other],
