@@ -26,6 +26,17 @@ def _distance_m(origin: dict[str, Any], destination: dict[str, Any]) -> float:
     return 6_371_000.0 * math.hypot(x, lat2 - lat1)
 
 
+# GTFS route_id prefixes of the vehicles that make a path one of this mode.
+ROUTE_PREFIXES = {"bus": ("BR_",), "subway": ("SR_", "RR_")}
+
+
+def _rides(path: dict[str, Any], mode: str) -> bool:
+    return any(
+        leg.get("type") == "pt" and str(leg.get("route_id", "")).startswith(ROUTE_PREFIXES[mode])
+        for leg in path.get("legs") or []
+    )
+
+
 def _ridden_km(legs: list[dict[str, Any]]) -> float:
     """Kilometres ridden on the transit legs, along their stops. GraphHopper's path distance
     counts only the walking legs."""
@@ -72,6 +83,8 @@ class GraphHopperClient:
             mode: (float(params["intercept_min"]), float(params["slope"]))
             for mode, params in (config.get("travel_time_calibration") or {}).items()
         }
+        # mode -> bit mask of the GTFS route types to leave out (needs the patched server).
+        self.blocked_route_types = dict(config.get("blocked_route_types") or {})
         self.max_cache_entries = max(0, int(config.get("max_cache_entries", 20_000)))
         self.request_attempts = max(1, int(config.get("request_attempts", 4)))
         self.cache: OrderedDict[tuple[Any, ...], list[dict[str, Any]]] = OrderedDict()
@@ -202,7 +215,7 @@ class GraphHopperClient:
                 ("pt.earliest_departure_time", self._departure(departure_min)),
                 ("profile", "foot"),
                 ("pt.profile", "true"),
-                ("limit_solutions", 4),
+                ("pt.limit_solutions", 4),
                 ("locale", "en"),
                 ("points_encoded", "false"),
             ]
@@ -228,6 +241,12 @@ class GraphHopperClient:
             if paths is None:
                 paths = self._fetch(url)
                 self._cache_put(pt_key, paths)
+            blocked = self.blocked_route_types.get(mode)
+            if paths and blocked and not any(_rides(path, mode) for path in paths):
+                # The shared answer holds only the quickest paths: where a bus is quicker it has no
+                # subway path. Ask again without the other mode's vehicles. Not asked when there is
+                # one already: the added paths were slower than the surveyed trips.
+                paths = self._fetch(f"{url}&pt.blocked_route_types={int(blocked)}")
         else:
             paths = self._fetch(url)
 
@@ -235,9 +254,7 @@ class GraphHopperClient:
         for path_index, path in enumerate(paths):
             legs = path.get("legs") or []
             route_ids = [str(leg.get("route_id", "")) for leg in legs if leg.get("type") == "pt"]
-            if mode == "bus" and not any(value.startswith("BR_") for value in route_ids):
-                continue
-            if mode == "subway" and not any(value.startswith(("SR_", "RR_")) for value in route_ids):
+            if mode in ROUTE_PREFIXES and not _rides(path, mode):
                 continue
             signature = json.dumps([key, path_index, route_ids], sort_keys=True)
             result.append(
