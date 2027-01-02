@@ -1395,7 +1395,7 @@ def test_distribution_weights_give_every_term_one_spread_and_the_individual_rewa
     import sys
 
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-    from measure_distribution_weights import share_weights, write_config
+    from measure_distribution_weights import equal_mode_weight, share_weights, write_config
 
     individual = [1.0, -1.0, 1.0, -1.0]
     terms = {"trip_mode": [0.5, 0.5, -0.5, -0.5], "activity_dwell": [4.0, -4.0, -4.0, 4.0]}
@@ -1405,8 +1405,8 @@ def test_distribution_weights_give_every_term_one_spread_and_the_individual_rewa
 
     source = tmp_path / "config.yaml"
     source.write_text("rewards:\n  weights:\n    trip_mode: 0.5\n  distribution:\n    trip_mode: 0.1\n")
-    write_config(str(source), str(tmp_path / "new.yaml"), {"trip_mode": 0.25})
-    assert (tmp_path / "new.yaml").read_text() == source.read_text().replace("0.1", "0.250")
+    write_config(str(source), str(tmp_path / "new.yaml"), 0.3, {"trip_mode": 0.25})
+    assert (tmp_path / "new.yaml").read_text() == source.read_text().replace("0.5", "0.300").replace("0.1", "0.250")
 
 
 @pytest.mark.parametrize(
@@ -1437,3 +1437,14 @@ def test_refinement_writes_the_day_again_up_to_five_times(monkeypatch, works_at,
     )
     assert [step["level"] for step in result["repair_history"]] == levels
     assert result["status"] == ("ok" if works_at == 3 else "infeasible")
+
+
+def test_the_trip_mode_gets_the_spread_of_the_location():
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+    from measure_distribution_weights import equal_mode_weight
+
+    row = lambda location, mode: {"rewards": {"components": {"location": location, "trip_mode": mode}}}
+    groups = [("a", [row(0.0, 1.0), row(0.2, 0.0)]), ("b", [row(0.1, 0.0), row(0.3, 1.0)])]
+    assert equal_mode_weight(groups, 1.0) == pytest.approx(0.2)
