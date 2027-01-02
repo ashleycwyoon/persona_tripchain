@@ -103,8 +103,7 @@ def main() -> None:
     for branches in people.values():
         groups = list(branches.values())
         if len(groups) >= args.min_group_size:
-            values = iter(ppu.student1_returns([row for group in groups for row in group], rewards))
-            individual["student1"] += ppu.centered([sum(next(values) for _ in g) / len(g) for g in groups])
+            individual["student1"] += ppu.centered([group[0]["rewards"]["returns"]["student1"] for group in groups])
             terms["student1"][ppu.STUDENT1_TERM] += [term(group[0], ppu.STUDENT1_TERM) for group in groups]
     result = {
         student: share_weights(individual[student], terms[student], share)

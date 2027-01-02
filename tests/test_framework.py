@@ -51,14 +51,7 @@ def poi(name):
 
 REWARDS = {
     "rewards": {
-        "weights": {"activity": 1.0, "location": 1.0, "trip_mode": 0.5, "feasibility": 1.5},
-        "future_discount": 0.95,
-        "feasibility": {
-            "bonus": 1.0,
-            "infeasible_penalty": 2.0,
-            "time_per_minute": 0.01,
-            "mode_share_penalty": 1.0,
-        },
+        "weights": {"activity": 1.0, "location": 1.0, "trip_mode": 0.5},
         "long_walk": {"max_minutes": 90, "penalty": 0.5},
     }
 }
@@ -516,7 +509,7 @@ def test_trace_output_order_follows_the_configured_profile():
 
 
 def test_outside_seoul_activity_is_set_aside_like_tripchain_1015():
-    from tripchain.rewards import feasibility_reward
+    from tripchain.rewards import can_be_carried_out
 
     environment = TripChainEnvironment.__new__(TripChainEnvironment)
     environment.config = {}
@@ -531,18 +524,7 @@ def test_outside_seoul_activity_is_set_aside_like_tripchain_1015():
 
     outside = environment.evaluate(record("seoul", "external"))
     assert outside["status"] == "outside_poi_coverage" and outside["feasible"] is None
-    config = {
-        "rewards": {
-            "feasibility": {
-                "bonus": 1,
-                "time_per_minute": 0.01,
-                "route_per_leg": 0.5,
-                "mode_per_violation": 0.5,
-                "activity_per_violation": 0.5,
-            }
-        }
-    }
-    assert feasibility_reward(outside, config) == 0.0
+    assert can_be_carried_out(outside) is None
     home_outside = environment.evaluate(record("external", "seoul"))
     assert home_outside["feasible"] is False and "HOME_OUTSIDE_SEOUL" in home_outside["failure_reason"]
 
@@ -792,24 +774,6 @@ def test_student1_rejects_unknown_activity_types():
     with pytest.raises(ValueError, match="unknown activity"):
         validate_student1(value)
     validate_student1({**value, "activity_sequence": ["home", "work", "home"]})
-
-
-def test_infeasible_days_lose_one_penalty_whatever_the_cause():
-    from tripchain.rewards import feasibility_reward
-
-    settings = {"bonus": 1.0, "infeasible_penalty": 2.0, "time_per_minute": 0.01, "mode_share_penalty": 1.0}
-    config = {"rewards": {"feasibility": {**settings, "student2_mode_per_violation": 0.5}}}
-
-    def score(feasible, **violations):
-        return feasibility_reward({"feasible": feasible, "violations": violations}, config)
-
-    assert score(True) == 1.0
-    assert score(False, time_min=60, route_count=1) == pytest.approx(-1.6)
-    # No building in the dong and a home outside Seoul score the same.
-    assert score(False, route_count=1, activity_count=1) == score(False, route_count=1) == -1.0
-    assert score(True, mode_count=3) > score(False, route_count=1)
-    # Unroutable modes are counted on feasible days only.
-    assert score(False, route_count=1, mode_count=1) == -1.0
 
 
 def test_teacher_label_must_agree_with_household_size():
@@ -1091,28 +1055,23 @@ def test_location_and_mode_score_the_matched_activities_only_and_leave_home_out(
     assert trip_mode_reward(["home"], ["home"], [], []) == 0.0
 
 
-def test_impossible_modes_cost_student1_their_share_and_fail_the_day_for_student2():
-    def rewards(legs, fallbacks=0, **environment):
-        environment = {
-            "status": "ok",
-            "feasible": True,
-            "final_trip_chain": {"trips": [{"mode_fallback": i < fallbacks} for i in range(legs)]},
-            "violations": {"mode_count": fallbacks},
-            **environment,
-        }
-        target = {"activity_sequence": ["home"], "activities": [{"dwell_time_min": 1440}]}
-        return score_rollout({"activity_sequence": ["home"]}, target, environment, REWARDS)
+def test_each_student_is_scored_on_what_it_decides_and_an_impossible_day_fails():
+    def rewards(fallbacks=0, **environment):
+        environment = {"status": "ok", "feasible": True, "violations": {"mode_count": fallbacks}, **environment}
+        sequence = ["home", "work", "home"]
+        target = {"activity_sequence": sequence, "activities": [{"dwell_time_min": 400}] * 3, "trip_modes": ["bus", "bus"]}
+        policy = {"activity_sequence": sequence, "trip_modes": ["bus", "walk"]}
+        return score_rollout(policy, target, environment, REWARDS)
 
-    clean, one = rewards(4), rewards(4, 1)
-    # Feasibility reaches Student1 as a score, two steps discounted, and Student2 as a condition.
-    assert clean["returns"] == pytest.approx({"student2": 0.0, "student1": 1.0 + 0.95**2 * 1.5})
-    assert clean["returns"]["student1"] - one["returns"]["student1"] == pytest.approx(0.95**2 * 1.5 * 0.25)
-    assert one["returns"]["student2"] == 0.0
-    assert (clean["can_be_carried_out"], one["can_be_carried_out"]) == (True, False)
-    assert rewards(4, feasible=False)["can_be_carried_out"] is False
-    assert rewards(0, status="outside_poi_coverage", feasible=None)["can_be_carried_out"] is None
-    # No home in the building catalog of the home dong: no answer can change that.
-    assert rewards(0, feasible=False, failure_reason="ValueError:NO_HOME_POI:1")["can_be_carried_out"] is None
+    for result in (rewards(), rewards(1), rewards(feasible=False)):
+        assert result["returns"] == pytest.approx({"student1": 1.0, "student2": 0.5 * 0.5})
+    assert rewards()["can_be_carried_out"] is True
+    # Driving where the car is not, and a day without a schedule.
+    assert rewards(1)["can_be_carried_out"] is False
+    assert rewards(feasible=False)["can_be_carried_out"] is False
+    # Nothing to judge outside Seoul, nor in a home dong without a home in the building catalog.
+    assert rewards(status="outside_poi_coverage", feasible=None)["can_be_carried_out"] is None
+    assert rewards(feasible=False, failure_reason="ValueError:NO_HOME_POI:1")["can_be_carried_out"] is None
 
 
 def test_a_very_long_walk_is_possible_but_costs_mode_points():
@@ -1321,7 +1280,7 @@ def scored_people(rollouts):
                 "student2": {"input": {"activity_sequence": [branch]}, "output": {"reasoning2": sample}},
             },
             "rewards": {
-                "components": {"feasibility": {True: 1.0, False: -1.0, None: 0.0}[passes], "location": 0.0, "trip_mode": 0.0},
+                "components": {"location": 0.0, "trip_mode": 0.0},
                 "returns": {"student1": student1, "student2": student2},
                 "can_be_carried_out": passes,
                 "distribution_student1": 0.0,
@@ -1336,8 +1295,8 @@ def test_two_level_groups_compare_student2_within_one_student1_output():
     ppu = load_prepare_policy_updates()
     people = scored_people(
         [
-            ("A", "1", (1.0, 1.0), True),
-            ("A", "2", (3.0, 3.0), True),
+            ("A", "1", (2.0, 1.0), True),
+            ("A", "2", (2.0, 3.0), True),
             ("B", "1", (0.0, 9.0), True),
             ("B", "2", (0.0, 9.5), True),
         ]
@@ -1351,7 +1310,7 @@ def test_two_level_groups_compare_student2_within_one_student1_output():
     assert student2 == pytest.approx(
         {"A-1": -1.0 / scale, "A-2": 1.0 / scale, "B-1": -0.25 / scale, "B-2": 0.25 / scale}
     )
-    student1 = list(ppu.student1_records(people, rewards, 2))
+    student1 = list(ppu.student1_records(people, 2))
     assert [(row["return"], row["group_advantage"], row["branch_size"]) for row in student1] == [
         (2.0, 1.0, 2),
         (0.0, -1.0, 2),
@@ -1378,17 +1337,6 @@ def test_feasibility_comes_before_the_rewards_of_student2():
     )
     records = {row["rollout_id"]: row["group_advantage"] for row in ppu.student2_records(people, REWARDS["rewards"], 2)}
     assert records == pytest.approx({"A-1": -1.0, "A-2": 1.0, "B-1": 1.0, "B-2": -1.0, "C-1": -1.0, "C-2": -1.0, "D-1": -1.0, "D-2": 1.0})
-
-
-def test_student1_returns_leave_feasibility_out_of_a_group_with_an_unjudged_day():
-    ppu = load_prepare_policy_updates()
-    full = lambda local, feasibility: (local + 0.95**2 * 1.5 * feasibility, 0.0)
-    group = lambda rollouts: scored_people(rollouts)["p"]["A"]
-    judged = [("A", "1", full(1.0, 1.0), True), ("A", "2", full(1.0, -1.0), False)]
-    # The outside sample with the better reward wins, and it cannot escape an infeasible sibling.
-    returns = ppu.student1_returns(group([*judged, ("A", "3", full(2.0, 0.0), None)]), REWARDS["rewards"])
-    assert returns == pytest.approx([1.0, 1.0, 2.0])
-    assert ppu.student1_returns(group(judged), REWARDS["rewards"]) == [full(1.0, 1.0)[0], full(1.0, -1.0)[0]]
 
 
 def test_distribution_weights_give_every_term_one_spread_and_the_individual_reward_its_share(tmp_path):

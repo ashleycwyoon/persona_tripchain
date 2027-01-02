@@ -92,24 +92,17 @@ rewards:
   # Individual rewards: what fits this person better than similar people (tripchain/rewards.py,
   # tripchain/group_average.py). Times that change from day to day have distribution rewards only.
   weights:
+    # Student1.
     activity: 1.0
+    # Student2.
     location: 1.0
     # One main mode per trip (tripchain/trip_modes.py). The weight gives it the spread of the
     # location (scripts/measure_distribution_weights.py).
     trip_mode: 0.303
-    feasibility: 1.5
-  future_discount: 0.95
   # A walk of more than max_minutes is possible but rare (99% of the surveyed walks are shorter):
   # each one takes `penalty` off the trip mode score.
   long_walk: {max_minutes: 90, penalty: 0.5}
-  # Student1: bonus - infeasible_penalty (infeasible day) - time_per_minute x minutes past the
-  # day's end - mode_share_penalty x the share of trips whose mode is impossible. Student2 has no
-  # such score: a day that cannot be carried out loses to one that can.
-  feasibility:
-    bonus: 1.0
-    infeasible_penalty: 2.0
-    time_per_minute: 0.01
-    mode_share_penalty: 1.0
+  # Feasibility is no score: for Student2 a day that cannot be carried out loses to one that can.
   # Distribution rewards: P/Q - 1 (tripchain/distribution_reward.py) and the weight of each term.
   # Every term of a Student has the same spread, and the individual reward half of the advantage
   # variance: scripts/measure_distribution_weights.py measures them again on new candidates.
@@ -123,7 +116,7 @@ rewards:
     # Sequences surveyed less often are counted by class; never surveyed ones score 0.
     sequence_min_count: 50
     # Student1.
-    sequence: 0.325
+    sequence: 0.148
     # Student2.
     trip_mode: 0.070
     trip_distance: 0.085

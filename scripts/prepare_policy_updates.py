@@ -7,8 +7,8 @@ rollout's trace, with the settings in --config:
 
 - Individual rewards (tripchain/rewards.py), minus what the same answer scores on average
   against similar people (tripchain/group_average.py). Student2 returns are centered within a
-  branch (one prompt), Student1 returns across a person's branches; a branch's return is the
-  mean over its Student2 samples.
+  branch (one prompt), Student1 returns across a person's branches. Each Student is scored on
+  what it decides only: Student1 on the activity sequence.
 - Distribution rewards (tripchain/distribution_reward.py), P/Q - 1, added as they are.
 - Each Student's advantages are divided by one std pooled over all of its groups.
 - A day that cannot be carried out (tripchain/rewards.py can_be_carried_out) comes first for
@@ -113,16 +113,6 @@ def pooled_advantages(groups: list[list[float]], offsets: list[list[float]]) -> 
     flat = [value for values in totals for value in values]
     scale = (math.sqrt(sum(value * value for value in flat) / len(flat)) if flat else 0.0) or 1.0
     return [[value / scale for value in values] for values in totals], scale
-
-
-def student1_returns(rows: list[dict], rewards_config: dict) -> list[float]:
-    """Student1 returns; without feasibility if any row is unjudged."""
-    returns = [row["rewards"]["returns"]["student1"] for row in rows]
-    if not any(row.get("status") == UNJUDGED for row in rows):
-        return returns
-    # Feasibility reaches Student1 two steps discounted.
-    weight = float(rewards_config["future_discount"]) ** 2 * float(rewards_config["weights"]["feasibility"])
-    return [value - weight * row["rewards"]["components"]["feasibility"] for row, value in zip(rows, returns)]
 
 
 def split_by_feasibility(groups: list[tuple[str, list[dict]]]) -> tuple[list, list]:
@@ -368,19 +358,15 @@ def student2_records(people: People, rewards_config: dict, min_group_size: int) 
             yield student2_record(person, row, value, advantage, dict.fromkeys(VARIABLES, advantage))
 
 
-def student1_records(people: People, rewards_config: dict, min_group_size: int) -> Iterator[dict]:
+def student1_records(people: People, min_group_size: int) -> Iterator[dict]:
     """One record per branch, compared with the person's other branches."""
     groups = [(person, list(branches.values())) for person, branches in people.items() if len(branches) >= min_group_size]
-    returns = []
-    for _, branches in groups:
-        # Neutralize over all of the person's rollouts, then average per branch.
-        values = iter(student1_returns([row for rows in branches for row in rows], rewards_config))
-        returns.append([sum(next(values) for _ in rows) / len(rows) for rows in branches])
+    # The rows of a branch share the Student1 output, so also its rewards.
+    returns = [[rows[0]["rewards"]["returns"]["student1"] for rows in branches] for _, branches in groups]
     terms = [[rows[0]["rewards"]["distribution_student1"] for rows in branches] for _, branches in groups]
     advantages, _ = pooled_advantages(returns, terms)
     for (person, branches), values, offsets, group in zip(groups, returns, terms, advantages):
         for rows, value, offset, advantage in zip(branches, values, offsets, group):
-            # Every row in a branch shares the same Student1 prompt and output.
             yield update_record(person, rows[0], "student1", value + offset, advantage, branch_size=len(rows))
 
 
@@ -409,10 +395,13 @@ def main() -> None:
     }
     output_dir = Path(args.output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
-    for name, records in (("student1", student1_records), ("student2", student2_records)):
+    for name, records in (
+        ("student1", student1_records(people, args.min_group_size)),
+        ("student2", student2_records(people, config["rewards"], args.min_group_size)),
+    ):
         counts[name] = 0
         with (output_dir / f"{name}_updates.jsonl").open("w", encoding="utf-8") as handle:
-            for record in records(people, config["rewards"], args.min_group_size):
+            for record in records:
                 handle.write(json.dumps(record, ensure_ascii=False) + "\n")
                 counts[name] += 1
     print(json.dumps(counts, indent=2))

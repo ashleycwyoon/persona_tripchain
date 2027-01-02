@@ -521,7 +521,7 @@ def fig_location(pops: dict, out: Path, summary: dict):
 
 
 def fig_rewards(pops: dict, out: Path):
-    components = ["activity", "location", "trip_mode", "feasibility"]
+    components = ["activity", "location", "trip_mode"]
     fig, ax = plt.subplots(figsize=(12, 4.5))
     models = POPS[1:]
     width = 0.7 / len(models)

@@ -5,8 +5,11 @@
   difference is counted once, by Activity. Home stays are left out of the location, as the home
   dong is in the input.
   A very long walk takes a fixed amount off the trip mode.
-- Feasibility: what the environment made of the day, a score for Student1. For Student2 it is a
-  condition instead (can_be_carried_out), applied in scripts/prepare_policy_updates.py.
+- Feasibility is no score but a condition for Student2 (can_be_carried_out), applied in
+  scripts/prepare_policy_updates.py.
+
+Each Student is scored on what it decides: Student1 on the activities, Student2 on the
+location and the trip mode.
 
 With a GroupAverage (tripchain/group_average.py), as in training, Activity, Location and Trip
 mode are that score minus what the same answer scores on average against similar people.
@@ -201,15 +204,6 @@ def trip_mode_reward(
     return sum(hits) / len(hits) if hits else 0.0
 
 
-def _leg_count(environment: dict[str, Any]) -> int:
-    """Trips in the evaluated day: the realized trips, else activities minus one."""
-    chain = environment.get("final_trip_chain") or {}
-    if chain.get("trips"):
-        return len(chain["trips"])
-    sequence = (environment.get("policy_output") or {}).get("activity_sequence") or []
-    return max(0, len(sequence) - 1)
-
-
 # Failure reason of a home dong that has no home in the building catalog (tripchain/poi.py).
 NO_HOME = "NO_HOME_POI"
 
@@ -236,23 +230,6 @@ def long_walk_penalty(environment: dict[str, Any], config: dict[str, Any]) -> fl
     return float(limit["penalty"]) * walks
 
 
-def feasibility_reward(environment: dict[str, Any], config: dict[str, Any]) -> float:
-    """Student1's score of what the environment made of the day (rewards.feasibility)."""
-    if environment.get("status") == "outside_poi_coverage":
-        # Not judged: no schedule exists to check. prepare_policy_updates.py leaves feasibility
-        # out of any group containing such a rollout.
-        return 0.0
-    cfg = config["rewards"]["feasibility"]
-    violations = environment.get("violations") or {}
-    value = float(cfg["bonus"]) - float(cfg["time_per_minute"]) * float(violations.get("time_min", 0.0))
-    if not environment.get("feasible"):
-        # No final day to count impossible modes on: mode_count only says that the search met a
-        # car constraint, also in modes Student2 did not choose.
-        return value - float(cfg["infeasible_penalty"])
-    mode_count = int(violations.get("mode_count", 0))
-    return value - float(cfg["mode_share_penalty"]) * mode_count / max(1, _leg_count(environment), mode_count)
-
-
 def score_rollout(
     policy: dict[str, Any],
     target: dict[str, Any],
@@ -260,12 +237,9 @@ def score_rollout(
     config: dict[str, Any],
     group: GroupAverage | None = None,
 ) -> dict[str, Any]:
-    """Reward components, their weighted total and the discounted return of each Student.
+    """Reward components and the return of each Student.
 
     group: takes the group average off activity, location and trip mode.
-
-    Student2's return is its own reward (location, mode). Student1's return is the activity reward plus Student2's reward
-    one step discounted and the feasibility two steps discounted.
     """
     predicted_spatial = policy.get("location_dwell_by_activity") or []
     target_spatial = target.get("activities") or target.get("location_dwell_by_activity") or []
@@ -292,21 +266,13 @@ def score_rollout(
             partial(group.mode, person) if group else None,
         )
         - long_walk_penalty(environment, config),
-        "feasibility": feasibility_reward(environment, config),
     }
     weights = {name: float(value) for name, value in config["rewards"]["weights"].items()}
-    total = sum(weights[name] * value for name, value in components.items())
-    gamma = float(config["rewards"]["future_discount"])
-    student2_local = sum(weights[name] * components[name] for name in ("location", "trip_mode"))
-    returns = {
-        "student2": student2_local,
-        "student1": weights["activity"] * components["activity"]
-        + gamma * student2_local
-        + gamma**2 * weights["feasibility"] * components["feasibility"],
-    }
     return {
         "components": components,
-        "weighted_total": total,
-        "returns": returns,
+        "returns": {
+            "student1": weights["activity"] * components["activity"],
+            "student2": weights["location"] * components["location"] + weights["trip_mode"] * components["trip_mode"],
+        },
         "can_be_carried_out": can_be_carried_out(environment),
     }

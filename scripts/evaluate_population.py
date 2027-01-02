@@ -277,7 +277,6 @@ def main() -> None:
         )
         if environment_rows
         else None,
-        "mean_weighted_reward": float(np.mean([row["weighted_total"] for row in reward_rows])) if reward_rows else None,
         "reward_component_means": component_means,
         "status_counts": dict(statuses),
         "selected_leg_mode_counts": dict(selected_modes),
