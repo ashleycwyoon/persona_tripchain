@@ -9,6 +9,9 @@ is its RMS over all group members, i.e. its size in the advantage before the sha
   each = RMS(individual) / (sqrt(2 + 2 corr) RMS(term)).
 - Student2: trip_mode and first_departure share the distribution part evenly:
   each = RMS(individual) / (sqrt(2) RMS(term)). trip_distance gets the first-departure spread.
+- --individual-share S1 S2 prints `share_weights` instead of these rules: every distribution
+  term of a Student gets the same spread, and their sum the spread that leaves the individual
+  reward that share of the variance (the two kinds taken as uncorrelated).
 - work_schedule, work_arrival, work_hours, activity_start and activity_dwell: spreads and correlations are printed,
   no weight is derived.
 
@@ -49,6 +52,14 @@ def corr(a: list[float], b: list[float]) -> float:
     return sum(x * y for x, y in zip(a, b)) / len(a) / (sa * sb) if sa and sb else 0.0
 
 
+def share_weights(individual: list[float], terms: dict[str, list[float]], share: float) -> dict[str, float]:
+    """Weights that give every term the same spread and their sum (1 - share) / share of the individual variance."""
+    spreads = {name: rms(values) for name, values in terms.items()}
+    total = [sum(terms[name][i] / spreads[name] for name in terms) for i in range(len(individual))]
+    size = rms(individual) * math.sqrt((1 - share) / share) / rms(total)
+    return {name: size / spread for name, spread in spreads.items()}
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("rollouts", nargs="+")
@@ -58,6 +69,13 @@ def main() -> None:
         "--weights-from-config",
         action="store_true",
         help="also report the individual share of the advantage variance under the --config weights",
+    )
+    parser.add_argument(
+        "--individual-share",
+        nargs=2,
+        type=float,
+        metavar=("S1", "S2"),
+        help="also derive the weights of every configured term for this individual share of each Student",
     )
     args = parser.parse_args()
 
@@ -109,7 +127,8 @@ def main() -> None:
     if has_count:
         names.append("distribution_activity_count")
     names += [f"distribution_{name}" for name in extra]
-    # Cell means over all rollouts, as add_distribution_rewards() centers the terms.
+    # Cell means over all rollouts, as add_distribution_rewards() centers the terms (not with form: ratio).
+    centers = not ppu.is_ratio(rewards["distribution"])
     cell_of = {id(r): ppu.cell_values(r["decision_trace"]["student1"]["input"]["demographics"]) for r in rows}
     cell_of = {key: (v["occupation"], v["age"]) for key, v in cell_of.items()}
     totals: dict[tuple, list[float]] = defaultdict(lambda: [0.0, 0.0])
@@ -118,7 +137,10 @@ def main() -> None:
             total = totals[(name, cell_of[id(r)])]
             total[0] += raw(r, name)
             total[1] += 1.0
-    c = lambda r, k: raw(r, k) - totals[(k, cell_of[id(r)])][0] / totals[(k, cell_of[id(r)])][1]
+
+    def c(r: dict, k: str) -> float:
+        total, count = totals[(k, cell_of[id(r)])]
+        return raw(r, k) - (total / count if centers else 0.0)
 
     s1_ind, s1_seq, s2_ind, s2_mode, s2_dep, s2_dist = [], [], [], [], [], []
     old_seq, old_mode, old_dep, old_dist = [], [], [], []
@@ -207,6 +229,15 @@ def main() -> None:
         "weights": weights,
         "distribution_summary": summary,
     }
+    if args.individual_share:
+        student2_terms = {"trip_mode": s2_mode, "first_departure": s2_dep, **s2_extra}
+        if has_distance:
+            student2_terms["trip_distance"] = s2_dist
+        student1_terms = {"sequence": s1_seq, **({"activity_count": s1_count} if has_count else {})}
+        result["share_weights"] = {
+            **share_weights(s1_ind, student1_terms, args.individual_share[0]),
+            **share_weights(s2_ind, student2_terms, args.individual_share[1]),
+        }
     if args.weights_from_config:
         s1_total = [a + configured["sequence"] * b for a, b in zip(s1_ind, s1_seq)]
         if has_count:

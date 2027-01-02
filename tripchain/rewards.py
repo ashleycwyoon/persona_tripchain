@@ -5,15 +5,22 @@ Components: Activity (sequence overlap), Location (administrative dong), Dwell, 
 and start time compare LCS-matched activities. They divide by the longer of the two
 sequences, or with `rewards.matched_denominator: true` by the number of matched activities
 (trips), so a sequence difference is counted once, by Activity. Nothing matched scores 0.
+
+With a GroupAverage (tripchain/group_average.py), Activity, Location and Trip mode are the
+plain score minus what the same answer scores on average against similar people.
 """
 
 from __future__ import annotations
 
 import itertools
 import math
-from typing import Any
+from functools import partial
+from typing import TYPE_CHECKING, Any, Callable
 
 from .stay_times import DAY_ORIGIN_HOUR, with_dwell
+
+if TYPE_CHECKING:
+    from .group_average import GroupAverage
 
 
 def lcs_pairs(left: list[str], right: list[str]) -> list[tuple[int, int]]:
@@ -264,12 +271,15 @@ def location_reward(
     target: list[dict[str, Any]],
     matched: bool = False,
     exclude_home: bool = False,
+    average: Callable[[str, dict[str, Any]], float] | None = None,
 ) -> float:
     """Score locations on LCS-matched activities; unmatched activities score 0.
 
     exclude_home: leave the home stays out, whose dong is in the Students' input. A day
     without another activity on either side then scores 1, as a day without trips does in
     trip_mode_reward.
+    average: (activity, location) -> the match similar people give it, taken off each match; a
+    day without trips then scores 0, as it says nothing about places.
     """
     if not predicted or not target:
         return 0.0
@@ -279,9 +289,10 @@ def location_reward(
         pairs = [(pi, ti) for pi, ti in pairs if predicted_sequence[pi] != "home"]
         lengths = tuple(sum(kind != "home" for kind in days) for days in (predicted_sequence, target_sequence))
         if not any(lengths):
-            return 1.0
+            return 0.0 if average else 1.0
     scores = [
         location_match(predicted[pi].get("location") or {}, target[ti].get("location") or {})
+        - (average(predicted_sequence[pi], predicted[pi].get("location") or {}) if average else 0.0)
         for pi, ti in pairs
         if pi < len(predicted) and ti < len(target)
     ]
@@ -324,19 +335,23 @@ def trip_mode_reward(
     predicted_modes: list[str],
     target_modes: list[str],
     matched: bool = False,
+    average: Callable[[str, str], float] | None = None,
 ) -> float:
     """Share of trips whose main mode matches, aligned like the activities.
 
     Trip i arrives at activity i+1, so a trip is matched through the LCS pair
     of the activities it arrives at; unmatched trips count through the
     denominator, as in the location and dwell rewards.
+    average: (activity arrived at, mode) -> its share among similar people, taken off each
+    match; a day without trips then scores 0.
     """
     if not predicted_modes and not target_modes:
-        return 1.0
+        return 0.0 if average else 1.0
     if not predicted_modes or not target_modes:
         return 0.0
     hits = [
-        predicted_modes[pi - 1] == target_modes[ti - 1]
+        (predicted_modes[pi - 1] == target_modes[ti - 1])
+        - (average(predicted_sequence[pi], predicted_modes[pi - 1]) if average else 0.0)
         for pi, ti in lcs_pairs(predicted_sequence, target_sequence)
         if 0 < pi <= len(predicted_modes) and 0 < ti <= len(target_modes)
     ]
@@ -464,8 +479,11 @@ def score_rollout(
     target: dict[str, Any],
     environment: dict[str, Any],
     config: dict[str, Any],
+    group: GroupAverage | None = None,
 ) -> dict[str, Any]:
     """Reward components, their weighted total and the discounted return of each Student.
+
+    group: takes the group average off activity, location and trip mode.
 
     Student2's return is its own local reward (location, dwell, mode, first departure) plus the
     discounted realized outcome (feasibility, start time). Student1's return is
@@ -480,6 +498,7 @@ def score_rollout(
     predicted_sequence = policy.get("activity_sequence") or []
     target_sequence = target.get("activity_sequence") or []
     matched = bool(config["rewards"].get("matched_denominator", False))
+    person = str(target.get("person_id"))
     components = {
         # rewards.activity_metric: lcs_f1 (default), meteor or weighted_overlap.
         "activity": weighted_overlap_reward(
@@ -494,6 +513,7 @@ def score_rollout(
             target_spatial,
             matched,
             bool(config["rewards"].get("location_excludes_home", False)),
+            partial(group.location, person) if group else None,
         ),
         "dwell": dwell_reward(
             predicted_sequence,
@@ -506,6 +526,8 @@ def score_rollout(
         ),
         "feasibility": feasibility_reward(environment, config),
     }
+    if group:
+        components["activity"] -= group.activity(person, predicted_sequence)
     weights = config["rewards"]["weights"]
     # Per-trip main modes (weights.trip_mode) replace the person-level ranking.
     mode_component = "trip_mode" if "trip_mode" in weights else "mode_preference"
@@ -516,6 +538,7 @@ def score_rollout(
             policy.get("trip_modes") or [],
             target.get("trip_modes") or [],
             matched,
+            partial(group.mode, person) if group else None,
         )
     else:
         components["mode_preference"] = mode_preference_reward(

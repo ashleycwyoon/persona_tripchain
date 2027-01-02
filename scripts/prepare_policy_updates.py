@@ -7,8 +7,9 @@ samples drawn from the same Student1 output.
 - Student2 returns are centered within a branch (one prompt).
 - Student1 returns are centered across a person's branches; a branch's return is the mean
   over its Student2 samples.
-- The distribution terms (rewards.distribution, tripchain/distribution_reward.py) are
-  centered within the demographic cell instead, then added.
+- The distribution terms (rewards.distribution, tripchain/distribution_reward.py) are added
+  as they are with `form: ratio`, which is 0 for a right share, and centered within the
+  demographic cell with `form: log` (default).
 - Each Student's advantages are divided by one std pooled over all of its groups.
 
 A rollout outside the POI catalog has no realized schedule, so the feasibility and
@@ -64,12 +65,15 @@ from tripchain.distribution_reward import (  # noqa: E402
     departure_hour,
     distance_band_rewards,
     dwell_bins,
+    log_share,
     sequence_class,
     sequence_key,
+    share_ratio,
     start_bins,
     work_schedule_bin,
     work_schedule_rewards,
 )
+from tripchain.group_average import GroupAverage  # noqa: E402
 from tripchain.rewards import realized_term, score_rollout  # noqa: E402
 from tripchain.stay_times import with_dwell  # noqa: E402
 from tripchain.token_credit import VARIABLES, student2_spans  # noqa: E402
@@ -161,25 +165,45 @@ def variable_parts(rows: list[dict], rewards_config: dict) -> list[dict[str, flo
 
 def rescore(rows: list[dict], config: dict, targets: dict[str, dict]) -> None:
     """Recompute stored rewards in place from each rollout's own trace."""
+    group = None
+    if config["rewards"].get("subtract_group_average"):
+        needed = {"activity_metric": "weighted_overlap", "matched_denominator": True, "location_excludes_home": True}
+        wrong = [name for name, value in needed.items() if config["rewards"].get(name) != value]
+        if wrong:
+            raise SystemExit(f"rewards.subtract_group_average needs {needed}; check {wrong}")
+        people = rows_by_id(resolve(config["paths"]["test_demographics"]))
+        group = GroupAverage({person: row.get("demographics", row) for person, row in people.items()}, targets)
     for row in rows:
         environment = row["decision_trace"]["environment"]
         policy = environment.get("policy_output") or {}
-        row["rewards"] = score_rollout(policy, targets[str(row["person_id"])], environment, config)
+        row["rewards"] = score_rollout(policy, targets[str(row["person_id"])], environment, config, group)
 
 
 def surveyed_sequences(targets: dict[str, dict]) -> Counter:
     return Counter(sequence_key(target.get("activity_sequence") or []) for target in targets.values())
 
 
+def is_ratio(settings: dict) -> bool:
+    """rewards.distribution.form: ratio (P/Q - 1, not centered) or log (default, centered per cell)."""
+    form = settings.get("form", "log")
+    if form not in ("log", "ratio"):
+        raise SystemExit(f"unknown rewards.distribution.form: {form}")
+    return form == "ratio"
+
+
 def distribution_terms(
     rows: list[dict], config: dict, targets: dict[str, dict], counted: list[bool], population: bool = False
 ) -> dict[str, list[float]]:
-    """log P/Q of every distribution term per row (0 for a term whose weight is 0).
+    """Reward of every distribution term per row (0 for a term whose weight is 0).
 
     counted[i] False: row i is scored but Q is not counted from it. population: every term
     in one group, the whole population, instead of its cells (the activity type, the first
     activity and the distance band stay)."""
     settings = config["rewards"]["distribution"]
+    if is_ratio(settings):
+        score = share_ratio(float(settings["ratio_cap"]))
+    else:
+        score = log_share(float(settings.get("clip", 3.0)))
     origin = float(config["scheduling"]["day_origin_hour"])
     sequence_levels = LEVELS[-1:] if population else LEVELS
     mode_levels = MODE_DISTANCE_POPULATION if population else MODE_DISTANCE_LEVELS
@@ -235,7 +259,7 @@ def distribution_terms(
         generated,
         [(demo, sequence_class(sequence, surveyed, min_count), *rest) for demo, sequence, *rest in truth],
         float(settings.get("prior_strength", 20.0)),
-        float(settings.get("clip", 3.0)),
+        score,
         None if mode_prior is None else float(mode_prior),
         balanced,
         counted_branches,
@@ -250,7 +274,7 @@ def distribution_terms(
             branches,
             truth,
             float(settings.get("prior_strength", 20.0)),
-            float(settings.get("clip", 3.0)),
+            score,
             balanced,
             counted_branches,
             sequence_levels,
@@ -284,7 +308,7 @@ def distribution_terms(
             [generated_departure(row, origin) for row in rows],
             departure_truth,
             float(settings.get("prior_strength", 20.0)),
-            float(settings.get("clip", 3.0)),
+            score,
             balanced,
         )
     distance_rewards = [0.0] * len(rows)
@@ -319,7 +343,7 @@ def distribution_terms(
             generated_distance,
             distance_truth,
             float(distance_prior),
-            float(settings.get("clip", 3.0)),
+            score,
             balanced,
             activity_levels,
             counted,
@@ -339,7 +363,7 @@ def distribution_terms(
                 work_truth.append((people[person_id].get("demographics", people[person_id]), value))
         generated_work = [generated_work_schedule(row, origin) for row in rows]
         work_prior = float(settings.get("work_schedule_prior_strength", settings.get("prior_strength", 20.0)))
-        work_args = (work_prior, float(settings.get("clip", 3.0)), balanced)
+        work_args = (work_prior, score, balanced)
         if work_weights["work_schedule"]:
             work_terms["work_schedule"] = layered(
                 work_schedule_rewards, DEMOGRAPHIC_LAYERS, generated_work, work_truth, *work_args
@@ -392,7 +416,7 @@ def distribution_terms(
             generated_arrival,
             arrival_truth,
             float(settings.get("activity_start_prior_strength", settings.get("prior_strength", 20.0))),
-            float(settings.get("clip", 3.0)),
+            score,
             balanced,
             counted,
             activity_levels,
@@ -437,7 +461,7 @@ def distribution_terms(
             generated_dwell,
             dwell_truth,
             float(settings.get("activity_dwell_prior_strength", settings.get("prior_strength", 20.0))),
-            float(settings.get("clip", 3.0)),
+            score,
             balanced,
         )
     branch_of = [branch_index[(str(row["person_id"]), branch_key(row))] for row in rows]
@@ -497,6 +521,9 @@ def add_distribution_rewards(
     in the whole population: the sample is too small for the cells, where the reward
     keeps its value, but shows a share that training has already corrected or overshot."""
     settings = config["rewards"]["distribution"]
+    ratio = is_ratio(settings)
+    if ratio and (policy_sample or calibration_samples):
+        raise SystemExit("--policy-rollouts and --calibration-rollouts add log shares: they need form: log")
     clip = float(settings.get("clip", 3.0))
     # False: an extra candidate, scored but not a sample of the policy (see the module docstring).
     counted = [bool(row.get(COUNTED, True)) for row in rows]
@@ -523,12 +550,12 @@ def add_distribution_rewards(
 
     if int(settings.get("sequence_min_count", 0)):
         # A sequence nobody was surveyed with would share the reward of its rare class. It gets
-        # the mean of its cell instead, i.e. 0 after centering.
+        # the mean of its cell instead, i.e. 0 after centering, or 0 when nothing is centered.
         surveyed = surveyed_sequences(targets)
         known = [bool(surveyed[sequence_key(r["decision_trace"]["student1"]["output"]["activity_sequence"])]) for r in rows]
         by_cell: dict[tuple, list[float]] = defaultdict(list)
         for row, value, seen in zip(rows, terms["sequence"], known):
-            if seen:
+            if seen and not ratio:
                 by_cell[cell(row)].append(value)
         means = {key: sum(values) / len(values) for key, values in by_cell.items()}
         terms["sequence"] = [
@@ -553,25 +580,26 @@ def add_distribution_rewards(
             parts[TERM_VARIABLE[name]] += weights[name] * terms[name][index]
         row["rewards"]["distribution_parts"] = parts
 
-    for student in ("student1", "student2"):
-        totals: dict[tuple, list[float]] = defaultdict(lambda: [0.0, 0.0])
-        for row in rows:
-            total = totals[cell(row)]
-            total[0] += row["rewards"]["distribution_returns"][student]
-            total[1] += 1.0
-        for row in rows:
-            total = totals[cell(row)]
-            row["rewards"]["distribution_returns"][student] -= total[0] / total[1]
-    for variable in VARIABLES:
-        sums: dict[tuple, list[float]] = defaultdict(lambda: [0.0, 0.0])
-        for row in rows:
-            sums[cell(row)][0] += row["rewards"]["distribution_parts"][variable]
-            sums[cell(row)][1] += 1.0
-        for row in rows:
-            total = sums[cell(row)]
-            row["rewards"]["distribution_parts"][variable] -= total[0] / total[1]
+    if not ratio:
+        for student in ("student1", "student2"):
+            totals: dict[tuple, list[float]] = defaultdict(lambda: [0.0, 0.0])
+            for row in rows:
+                total = totals[cell(row)]
+                total[0] += row["rewards"]["distribution_returns"][student]
+                total[1] += 1.0
+            for row in rows:
+                total = totals[cell(row)]
+                row["rewards"]["distribution_returns"][student] -= total[0] / total[1]
+        for variable in VARIABLES:
+            sums: dict[tuple, list[float]] = defaultdict(lambda: [0.0, 0.0])
+            for row in rows:
+                sums[cell(row)][0] += row["rewards"]["distribution_parts"][variable]
+                sums[cell(row)][1] += 1.0
+            for row in rows:
+                total = sums[cell(row)]
+                row["rewards"]["distribution_parts"][variable] -= total[0] / total[1]
     return {
-        "distribution_baseline": "demographic_cell",
+        "distribution_baseline": "none" if ratio else "demographic_cell",
         "distribution_balanced_smoothing": bool(settings.get("balanced_smoothing", False)),
         "distribution_time_layers": settings.get("time_layers") or ["cell"],
         **{f"distribution_{name}_mean": sum(values) / max(1, len(values)) for name, values in terms.items()},
@@ -722,6 +750,8 @@ def main() -> None:
     rewards_config = None
     config = load_config(args.config)
     distribution = "distribution" in config["rewards"]
+    if config["rewards"].get("subtract_group_average") and not args.rescore:
+        raise SystemExit("rewards.subtract_group_average needs --rescore: stored rewards are plain scores")
     if args.rescore or distribution or any(row.get("status") == UNJUDGED for row in all_rows):
         rewards_config = config["rewards"]
         targets = rows_by_id(resolve(config["paths"]["ground_truth_reference"]))

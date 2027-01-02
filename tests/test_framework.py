@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from tripchain.distribution_reward import log_share, share_ratio
 from tripchain.graphhopper import GraphHopperClient
 from tripchain.optimizer import optimize_chain
 from tripchain.rewards import score_rollout
@@ -1076,7 +1077,7 @@ def test_distribution_reward_penalizes_overgenerated_values():
     truth = [(demo, hwh, ["subway", "subway"])] * 5 + [(demo, hwoh, ["bus", "walk", "bus"])] * 5
     branches = [(demo, hwh)] * 9 + [(demo, hwoh)]
     rollouts = [(demo, ["subway", "subway"])] * 9 + [(demo, ["bus", "walk", "bus"])]
-    sequence, modes = build_distribution_rewards(branches, rollouts, truth, prior_strength=1.0, clip=3.0)
+    sequence, modes = build_distribution_rewards(branches, rollouts, truth, prior_strength=1.0, score=log_share(3.0))
     assert sequence[0] < 0 < sequence[-1]
     assert modes[0] < 0 < modes[-1]
 
@@ -1090,7 +1091,7 @@ def test_distribution_reward_leaves_the_sample_out_of_q():
     hwh, rare = ["home", "work", "home"], ["home", "work", "other", "shopping", "home"]
     truth = [(demo, hwh, [])] * 7 + [(demo, rare, [])] * 3
     branches = [(demo, hwh)] * 9 + [(demo, rare)]
-    sequence, _ = build_distribution_rewards(branches, [], truth, prior_strength=1.0, clip=3.0)
+    sequence, _ = build_distribution_rewards(branches, [], truth, prior_strength=1.0, score=log_share(3.0))
     assert sequence[-1] > 0 > sequence[0]
 
 
@@ -1105,9 +1106,9 @@ def test_distance_mode_reward_changes_the_mode_of_the_right_trips():
     rollouts = [(demo, ["walk", "subway"], ["same_dong", "10km+"])] * 5 + [
         (demo, ["subway", "subway"], ["same_dong", "10km+"])
     ] * 5
-    _, by_distance = build_distribution_rewards([], rollouts, truth, prior_strength=1.0, clip=3.0)
+    _, by_distance = build_distribution_rewards([], rollouts, truth, prior_strength=1.0, score=log_share(3.0))
     _, by_demo = build_distribution_rewards(
-        [], [r[:2] for r in rollouts], [t[:3] for t in truth], prior_strength=1.0, clip=3.0
+        [], [r[:2] for r in rollouts], [t[:3] for t in truth], prior_strength=1.0, score=log_share(3.0)
     )
     assert by_distance[0] > 0 > by_distance[-1]
     # long-trip subway is right in both rollouts: its distance-cell reward is the same
@@ -1161,7 +1162,7 @@ def test_departure_reward_spreads_hours_within_the_same_purpose():
     demo = {"occupation": "office_worker", "age": 40, "gender": "female"}
     truth = [(demo, "work", "5")] * 3 + [(demo, "work", "7")] * 3 + [(demo, "work", "8")] * 4
     rollouts = [(demo, "work", "8")] * 9 + [(demo, "work", "5"), None]
-    rewards = build_departure_rewards(rollouts, truth, prior_strength=1.0, clip=3.0)
+    rewards = build_departure_rewards(rollouts, truth, prior_strength=1.0, score=log_share(3.0))
     assert rewards[0] < 0 < rewards[9]
     assert rewards[10] == 0.0
 
@@ -1174,7 +1175,7 @@ def test_departure_reward_compares_within_the_first_purpose():
     demo = {"occupation": "office_worker", "age": 40, "gender": "female"}
     truth = [(demo, "work", "8")] * 20 + [(demo, "shopping", "13")] * 5
     rollouts = [(demo, "work", "8")] * 20 + [(demo, "shopping", "13")] * 3 + [(demo, "shopping", "8")] * 2
-    rewards = build_departure_rewards(rollouts, truth, prior_strength=1.0, clip=3.0)
+    rewards = build_departure_rewards(rollouts, truth, prior_strength=1.0, score=log_share(3.0))
     assert rewards[20] > 0 > rewards[-1]
 
 
@@ -1313,12 +1314,12 @@ def test_distance_band_reward_moves_far_work_trips_closer():
     truth = [(demo, ["work", "home"], ["<3km", "<3km"])] * 8 + [(demo, ["work", "home"], ["10km+", "10km+"])] * 2
     near = (demo, ["work", "home"], ["<3km", "<3km"])
     far = (demo, ["work", "home"], ["10km+", "10km+"])
-    rewards = distance_band_rewards([near, far] * 5, truth, prior_strength=1.0, clip=3.0)
+    rewards = distance_band_rewards([near, far] * 5, truth, prior_strength=1.0, score=log_share(3.0))
     assert rewards[0] > 0 > rewards[1]
     # purpose matters: far shopping trips are judged in the shopping cell, not by work trips
     shop_truth = truth + [(demo, ["shopping", "home"], ["10km+", "10km+"])] * 10
     shop = (demo, ["shopping", "home"], ["10km+", "10km+"])
-    r = distance_band_rewards([near, far] * 5 + [shop] * 10, shop_truth, prior_strength=1.0, clip=3.0)
+    r = distance_band_rewards([near, far] * 5 + [shop] * 10, shop_truth, prior_strength=1.0, score=log_share(3.0))
     assert r[-1] > r[1]
 
 
@@ -1331,7 +1332,7 @@ def test_activity_count_reward_rewards_the_undergenerated_length_for_any_sequenc
     # The policy generates the 3-activity day 9 times in 10; its only long day is a sequence the truth never has.
     unseen_long = ["home", "leisure", "shopping", "leisure", "home"]
     branches = [(demo, ["home", "work", "home"])] * 9 + [(demo, unseen_long)]
-    rewards = activity_count_rewards(branches, truth, prior_strength=1.0, clip=3.0)
+    rewards = activity_count_rewards(branches, truth, prior_strength=1.0, score=log_share(3.0))
     assert all(value < 0 for value in rewards[:9])
     assert rewards[9] > 0
     from tripchain.distribution_reward import activity_count_bucket
@@ -1346,8 +1347,8 @@ def test_balanced_smoothing_does_not_reward_a_value_neither_side_has():
     truth = [(demo, ["home", "work", "home"], [])] * 50
     # Two generated samples per person; one branch is a sequence the truth does not have.
     branches = [(demo, ["home", "work", "home"])] * 99 + [(demo, ["home", "leisure", "home"])]
-    plain, _ = build_distribution_rewards(branches, [], truth, prior_strength=20.0, clip=3.0)
-    balanced, _ = build_distribution_rewards(branches, [], truth, prior_strength=20.0, clip=3.0, balanced=True)
+    plain, _ = build_distribution_rewards(branches, [], truth, prior_strength=20.0, score=log_share(3.0))
+    balanced, _ = build_distribution_rewards(branches, [], truth, prior_strength=20.0, score=log_share(3.0), balanced=True)
     assert plain[-1] > 0.5
     assert abs(balanced[-1]) < 0.05
 
@@ -1415,7 +1416,7 @@ def test_rare_sequences_share_a_class_and_get_a_reward_when_undergenerated():
     # 25% of the survey has a rare work day, the policy writes 5%.
     truth = [(demo, label(common), [])] * 60 + [(demo, label(sequence), []) for sequence in rare] * 5
     branches = [(demo, label(common))] * 95 + [(demo, label(rare[0]))] * 5
-    rewards, _ = build_distribution_rewards(branches, [], truth, prior_strength=20.0, clip=3.0, balanced=True)
+    rewards, _ = build_distribution_rewards(branches, [], truth, prior_strength=20.0, score=log_share(3.0), balanced=True)
     assert rewards[-1] > 0 > rewards[0]
 
 
@@ -1470,7 +1471,7 @@ def test_work_time_is_scored_given_the_arrival():
     # Late arrivals work short days in the survey; the policy gives them long ones.
     truth = [(demo, "2", "2")] * 40 + [(demo, "5", "0")] * 40
     rollouts = [(demo, "2", "2")] * 40 + [(demo, "5", "2")] * 30 + [(demo, "5", "0")] * 10
-    rewards = build_departure_rewards(rollouts, truth, prior_strength=5.0, clip=3.0, balanced=True, bins=bins)
+    rewards = build_departure_rewards(rollouts, truth, prior_strength=5.0, score=log_share(3.0), balanced=True, bins=bins)
     assert rewards[40] < 0 < rewards[-1]
     # The same work time is fine after an early arrival.
     assert abs(rewards[0]) < 0.2
@@ -1492,7 +1493,7 @@ def test_work_schedule_reward_favours_the_schedule_the_policy_lacks():
     demo = {"occupation": "self_employed", "age": 50, "gender": "male"}
     truth = [(demo, "2_2")] * 6 + [(demo, "5_1")] * 4
     rollouts = [(demo, "2_2")] * 9 + [(demo, "5_1")] + [None]
-    rewards = work_schedule_rewards(rollouts, truth, prior_strength=1.0, clip=3.0)
+    rewards = work_schedule_rewards(rollouts, truth, prior_strength=1.0, score=log_share(3.0))
     assert rewards[0] < 0 < rewards[9]
     assert rewards[10] == 0.0
 
@@ -1508,7 +1509,7 @@ def test_population_layer_scores_the_pooled_shares():
         truth += [(demo, "2_2")] * 6 + [(demo, "5_1")] * 4
         rollouts += [(demo, "2_2")] * 7 + [(demo, "5_1")] * 3
     rewards = work_schedule_rewards(
-        rollouts, truth, prior_strength=20.0, clip=3.0, levels=DEMOGRAPHIC_LAYERS["population"]
+        rollouts, truth, prior_strength=20.0, score=log_share(3.0), levels=DEMOGRAPHIC_LAYERS["population"]
     )
     # 200 people in one group: the reward is the log ratio of the pooled shares.
     assert rewards[0] == pytest.approx(math.log(0.6 / 0.7), abs=0.02)
@@ -1524,14 +1525,14 @@ def test_a_scored_only_sample_takes_its_reward_from_the_policy_sample():
     current = [(demo, "2_2")] * 60 + [(demo, "5_1")] * 40
     old = [(demo, "2_2"), (demo, "5_1")]
     rewards = work_schedule_rewards(
-        current + old, truth, prior_strength=1.0, clip=3.0, counted=[True] * 100 + [False] * 2
+        current + old, truth, prior_strength=1.0, score=log_share(3.0), counted=[True] * 100 + [False] * 2
     )
     assert abs(rewards[-2]) < 0.05 and abs(rewards[-1]) < 0.05
     # Counted with the old policy's own rollouts (nine to one), the rare schedule was pushed.
-    stale = work_schedule_rewards([(demo, "2_2")] * 9 + [(demo, "5_1")], truth, prior_strength=1.0, clip=3.0)
+    stale = work_schedule_rewards([(demo, "2_2")] * 9 + [(demo, "5_1")], truth, prior_strength=1.0, score=log_share(3.0))
     assert stale[9] > 0.5
     # A scored-only sample changes nobody else's reward.
-    alone = work_schedule_rewards(current, truth, prior_strength=1.0, clip=3.0)
+    alone = work_schedule_rewards(current, truth, prior_strength=1.0, score=log_share(3.0))
     assert rewards[:100] == pytest.approx(alone)
 
 
@@ -1553,7 +1554,7 @@ def test_activity_start_reward_scores_every_arrival_within_its_activity_type():
     demo = {"occupation": "self_employed", "age": 50, "gender": "male"}
     truth = [(demo, ["work"], ["2"])] * 6 + [(demo, ["work"], ["5"])] * 4
     rollouts = [(demo, ["work"], ["2"])] * 9 + [(demo, ["work"], ["5"])] + [(demo, [], [])]
-    rewards = activity_start_rewards(rollouts, truth, prior_strength=1.0, clip=3.0)
+    rewards = activity_start_rewards(rollouts, truth, prior_strength=1.0, score=log_share(3.0))
     assert rewards[0] < 0 < rewards[9]
     assert rewards[10] == 0.0
 
@@ -1576,7 +1577,7 @@ def test_activity_dwell_reward_compares_within_the_activity_type():
     demo = {"occupation": "office_worker", "age": 30, "gender": "female"}
     truth = [(demo, ["shopping", "leisure"], ["2", "4"])] * 5 + [(demo, ["shopping"], ["3"])] * 5
     rollouts = [(demo, ["shopping"], ["2"])] * 9 + [(demo, ["shopping"], ["3"])] + [(demo, [], [])]
-    rewards = activity_dwell_rewards(rollouts, truth, prior_strength=1.0, clip=3.0)
+    rewards = activity_dwell_rewards(rollouts, truth, prior_strength=1.0, score=log_share(3.0))
     assert rewards[0] < 0 < rewards[9]
     assert rewards[10] == 0.0
 
@@ -1818,3 +1819,143 @@ def test_student2_spans_cover_each_variable_value():
     # In the dwell format the first dwell is the departure.
     old = {**answer, "location_dwell_by_activity": [{"activity_index": 0, "location": place, "dwell_time_min": 270}]}
     assert [compact(old)[a:b] for a, b in student2_spans(old)["depart"]] == ["270"]
+
+
+def test_share_ratio_is_zero_for_a_right_share_and_averages_zero_over_the_policy():
+    score = share_ratio(5.0)
+    assert score(0.38, 0.38) == 0.0
+    assert score(0.1, 0.2) == pytest.approx(-0.5)
+    assert score(0.3, 0.01) == 4.0
+    surveyed, generated = (0.5, 0.3, 0.2), (0.3, 0.5, 0.2)
+    assert sum(q * score(p, q) for p, q in zip(surveyed, generated)) == pytest.approx(0.0)
+    # The log form averages below 0, so centering it would reward the third value, whose share is right.
+    assert sum(q * log_share(3.0)(p, q) for p, q in zip(surveyed, generated)) < 0
+
+
+def _group_people(days):
+    """(demographics, surveyed days) of office workers in one dong; day: [(activity, dong, dwell)], modes."""
+    people, targets = {}, {}
+    for index, (stays, modes) in enumerate(days):
+        person = str(index)
+        people[person] = {
+            "occupation": "office_worker",
+            "age": 40,
+            "gender": "male",
+            "residence": {"sigungu": "Mapo-gu", "administrative_dong_name": "Hapjeong-dong"},
+        }
+        targets[person] = {
+            "person_id": person,
+            "activity_sequence": [activity for activity, _, _ in stays],
+            "activities": [
+                {
+                    "activity_type": activity,
+                    "dwell_time_min": dwell,
+                    "location": {"sido": "Seoul", "gu": "Mapo-gu", "administrative_dong_name": dong},
+                }
+                for activity, dong, dwell in stays
+            ],
+            "trip_modes": modes,
+        }
+    return people, targets
+
+
+def test_group_average_leaves_only_what_fits_the_person_better_than_the_group():
+    from tripchain.group_average import GroupAverage
+
+    def shop(dong):
+        return [("home", "Hapjeong-dong", 600), ("shopping", dong, 30), ("home", "Hapjeong-dong", 700)]
+
+    # 30 people shop in the home dong on foot, 10 in another dong by bus.
+    days = [(shop("Hapjeong-dong"), ["walk", "walk"])] * 30 + [(shop("Seogyo-dong"), ["bus", "bus"])] * 10
+    people, targets = _group_people(days)
+    group = GroupAverage(people, targets)
+    place = lambda dong: {"scope": "seoul", "gu": "Mapo-gu", "administrative_dong_name": dong}
+
+    # The person's own day is left out: person 0 has 29 of 39 others in the home dong.
+    assert group.location("0", "shopping", place("Hapjeong-dong")) == pytest.approx((29 + 0.5 * 10) / 39)
+    assert group.location("39", "shopping", place("Hapjeong-dong")) == pytest.approx((30 + 0.5 * 9) / 39)
+    # Everybody has the same sequence, so giving it says nothing about the person.
+    assert group.activity("0", ["home", "shopping", "home"]) == pytest.approx(1.0)
+    assert group.mode("0", "shopping", "walk") > 0.6 > 0.4 > group.mode("0", "shopping", "bus")
+
+    config = {
+        "rewards": {
+            "weights": {"activity": 1.0, "location": 1.0, "dwell": 0.0, "trip_mode": 0.5, "feasibility": 1.5},
+            "activity_metric": "weighted_overlap",
+            "matched_denominator": True,
+            "location_excludes_home": True,
+            "dwell_tolerance_min": 120,
+            "future_discount": 0.95,
+            "feasibility": {
+                "bonus": 1.0,
+                "time_per_minute": 0.01,
+                "route_per_leg": 0.5,
+                "mode_per_violation": 0.5,
+                "activity_per_violation": 0.5,
+            },
+        }
+    }
+
+    def components(person, dong, mode):
+        policy = {
+            "activity_sequence": ["home", "shopping", "home"],
+            "location_dwell_by_activity": [
+                {"location": place("Hapjeong-dong"), "dwell_time_min": 600},
+                {"location": place(dong), "dwell_time_min": 30},
+                {"location": place("Hapjeong-dong")},
+            ],
+            "trip_modes": [mode, mode],
+        }
+        environment = {"status": "ok", "feasible": True, "violations": {}}
+        return score_rollout(policy, targets[person], environment, config, group)["components"]
+
+    # Always naming the home dong gains nothing over the whole group.
+    always_home = [components(person, "Hapjeong-dong", "walk")["location"] for person in targets]
+    assert sum(always_home) / len(always_home) == pytest.approx(0.0, abs=1e-9)
+    # The rarer place and mode score higher where they are the person's own.
+    typical, special = components("0", "Hapjeong-dong", "walk"), components("39", "Seogyo-dong", "bus")
+    assert special["location"] > typical["location"] > 0
+    assert special["trip_mode"] > typical["trip_mode"] > 0
+    assert components("39", "Hapjeong-dong", "walk")["location"] < 0
+
+
+def test_a_home_only_day_gets_no_free_location_or_mode_points():
+    from tripchain.rewards import location_reward, trip_mode_reward
+
+    home = [{"location": {"scope": "seoul", "gu": "Mapo-gu", "administrative_dong_name": "Hapjeong-dong"}}]
+    assert location_reward(["home"], ["home"], home, home, True, True) == 1.0
+    assert location_reward(["home"], ["home"], home, home, True, True, lambda *_: 0.5) == 0.0
+    assert trip_mode_reward(["home"], ["home"], [], [], True) == 1.0
+    assert trip_mode_reward(["home"], ["home"], [], [], True, lambda *_: 0.5) == 0.0
+
+
+def test_ratio_terms_are_not_centered_and_never_surveyed_sequences_score_zero(monkeypatch):
+    import importlib.util
+
+    script = Path(__file__).resolve().parents[1] / "scripts/prepare_policy_updates.py"
+    spec = importlib.util.spec_from_file_location("prepare_policy_updates", script)
+    ppu = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ppu)
+
+    sequences = [["home", "work", "home"], ["home", "leisure", "home"], ["home", "other", "home"]]
+    demo = {"occupation": "student", "age": 20, "gender": "male"}
+    rows = [
+        {
+            "decision_trace": {"student1": {"input": {"demographics": demo}, "output": {"activity_sequence": seq}}},
+            "rewards": {"components": {}},
+        }
+        for seq in sequences
+    ]
+    targets = {"1": {"activity_sequence": sequences[0]}, "2": {"activity_sequence": sequences[1]}}
+    monkeypatch.setattr(
+        ppu,
+        "distribution_terms",
+        lambda *_, **__: {"sequence": [0.4, 0.2, 3.0], "activity_count": [0.0] * 3}
+        | {name: [0.5] * 3 for name in ppu.STUDENT2_TERMS},
+    )
+    settings = {"form": "ratio", "ratio_cap": 5.0, "sequence": 1.0, "trip_mode": 2.0, "sequence_min_count": 50}
+    ppu.add_distribution_rewards(rows, {"rewards": {"distribution": settings}}, targets)
+    assert [row["rewards"]["distribution_returns"]["student1"] for row in rows] == [0.4, 0.2, 0.0]
+    assert [row["rewards"]["distribution_parts"]["mode"] for row in rows] == [1.0] * 3
+    with pytest.raises(SystemExit):
+        ppu.add_distribution_rewards(rows, {"rewards": {"distribution": settings}}, targets, policy_sample=rows)

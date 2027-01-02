@@ -56,6 +56,17 @@ in `configs/framework_grpo_train_v2ctxt_s1count.yaml` (Student1) and
 `configs/framework_grpo_train_v2ctxt_s2w.yaml` (Student2), with the reason for each
 value written next to it.
 
+`configs/framework_grpo_train_v3group.yaml` holds the current rules, which are the same for
+every person and group (no model has been trained with them yet):
+
+- *Individual score*: the match with the person's own day minus the average match of the same
+  answer with similar people (`tripchain/group_average.py`), for the activity sequence, the
+  location and the trip mode. An answer that fits everybody, such as home-work-home or the
+  home neighbourhood, gains nothing by itself.
+- *Distribution score*: P/Q - 1, where P is the surveyed and Q the generated share among
+  similar people. It is 0 when the share is right. Student1 has one such term, the whole
+  activity sequence.
+
 **GRPO.** Every train person gets two Student1 answers, and each of those gets two
 Student2 answers. Individual rewards are compared among one person's answers and
 distribution rewards among the answers of one demographic cell. Each Student is
@@ -78,7 +89,7 @@ updated with a clipped policy-gradient step that stays close to its starting ada
 
 | Path | Contents |
 |---|---|
-| `tripchain/` | The package: Student inference (`inference.py`, `parallel_inference.py`, `policy_runtime.py`), environment (`environment.py`, `poi.py`, `graphhopper.py`, `scheduling.py`, `optimizer.py`), rewards (`rewards.py`, `distribution_reward.py`, `trip_distance.py`, `trip_modes.py`), rollout and refinement (`rollout.py`, `refinement.py`), metrics (`population_metrics.py`), paths and config loading (`paths.py`, `common.py`, `residence.py`) |
+| `tripchain/` | The package: Student inference (`inference.py`, `parallel_inference.py`, `policy_runtime.py`), environment (`environment.py`, `poi.py`, `graphhopper.py`, `scheduling.py`, `optimizer.py`), rewards (`rewards.py`, `group_average.py`, `distribution_reward.py`, `trip_distance.py`, `trip_modes.py`), rollout and refinement (`rollout.py`, `refinement.py`), metrics (`population_metrics.py`), paths and config loading (`paths.py`, `common.py`, `residence.py`) |
 | `tripchain/ktdb/` | Teacher inputs, prompt and answer validation (`ktdb_two_stage_teacher.py`); builders of the SFT examples (`ktdb_student1.py`, `ktdb_student2.py`, `ktdb_student_common.py`) |
 | `scripts/` data | `prepare_ktdb_training_data.py` (with `ktdb_admin_registry.py`, `korean_admin_english.py`), `prepare_residence_data.py`, `build_train_ground_truth.py`, `build_trip_mode_data.py`, `rebuild_ground_truth_v2.py`, `build_teacher_relabel_inputs.py`, `build_sft_v2.py` |
 | `scripts/` Teacher and SFT | `run_teacher_2gpu.py` (starts `teacher_worker.py` on each GPU), `train_student1.py`, `train_student2_tripmode.py` |

@@ -1,9 +1,14 @@
 """Distribution reward: does a group of similar people get the surveyed spread of answers?
 
-    r(x) = clip(log P_cell(x) - log Q_cell(x), -clip, clip)
+    share_ratio:  r(x) = min(P_cell(x) / Q_cell(x), cap) - 1
+    log_share:    r(x) = clip(log P_cell(x) - log Q_cell(x), -clip, clip)    (earlier runs)
 
 P is the share of x in the train ground truth, Q the share the policy generates, both within
 a cell of similar people. Answers generated too often are penalized, too rarely rewarded.
+
+share_ratio is 0 for a share that is right and averages 0 over Q, so it needs no baseline
+(GDC++, Korbak et al. 2022). log_share averages below 0; centering it per cell raises every
+answer, also those whose share is right.
 
 - Small cells are smoothed towards their parent (e.g. occupation x age ->
   occupation -> everyone); the root has an add-epsilon floor.
@@ -29,9 +34,22 @@ from __future__ import annotations
 
 import math
 from collections import Counter, defaultdict
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 
 from .population_metrics import MAX_COUNT, age_bucket
+
+# Reward of one value from its surveyed share P and its generated share Q.
+Score = Callable[[float, float], float]
+
+
+def log_share(clip: float) -> Score:
+    return lambda p, q: max(-clip, min(clip, math.log(p) - math.log(q)))
+
+
+def share_ratio(cap: float) -> Score:
+    """cap: the largest P / Q that counts, for values that are hardly ever generated."""
+    return lambda p, q: min(p / q, cap) - 1.0
+
 
 # Finest cell first; each level is backed off to the next one.
 # Gender is left out except for the mode: its cells were small, and the sign of a reward then
@@ -157,17 +175,16 @@ class CellDistribution:
         return own
 
 
-def log_ratio(
+def score_value(
     target: CellDistribution,
     policy: CellDistribution,
     demographics: dict[str, Any],
     value: str,
-    clip: float,
+    score: Score,
     exclude: Counter | None = None,
 ) -> float:
-    """clip(log P(value) - log Q(value)) in the person's cell; `exclude` is left out of Q."""
-    ratio = math.log(target.prob(demographics, value)) - math.log(policy.prob(demographics, value, exclude))
-    return max(-clip, min(clip, ratio))
+    """score(P(value), Q(value)) in the person's cell; `exclude` is left out of Q."""
+    return score(target.prob(demographics, value), policy.prob(demographics, value, exclude))
 
 
 def in_policy(items: list, counted: list[bool] | None) -> list:
@@ -210,7 +227,7 @@ def activity_count_rewards(
     branches: list[tuple[dict[str, Any], list[str]]],
     truth: list[tuple],
     prior_strength: float,
-    clip: float,
+    score: Score,
     balanced: bool = False,
     counted: list[bool] | None = None,
     levels: tuple = LEVELS,
@@ -230,7 +247,7 @@ def activity_count_rewards(
     q = CellDistribution(sample, vocabulary, prior_strength * scale, 0.5 * scale, levels=levels)
     own = counted or [True] * len(policy_counts)
     return [
-        log_ratio(p, q, demo, value, clip, Counter([value]) if keep else None)
+        score_value(p, q, demo, value, score, Counter([value]) if keep else None)
         for (demo, value), keep in zip(policy_counts, own)
     ]
 
@@ -240,7 +257,7 @@ def build_distribution_rewards(
     rollouts: list[tuple],
     truth: list[tuple],
     prior_strength: float,
-    clip: float,
+    score: Score,
     mode_prior_strength: float | None = None,
     balanced: bool = False,
     counted_branches: list[bool] | None = None,
@@ -267,7 +284,7 @@ def build_distribution_rewards(
     scale = policy_scale(len(sample), len(true_sequences), balanced)
     q_sequence = CellDistribution(sample, vocabulary, prior_strength * scale, 0.5 * scale, levels=levels)
     sequence_rewards = [
-        log_ratio(p_sequence, q_sequence, demo, value, clip, Counter([value]) if keep else None)
+        score_value(p_sequence, q_sequence, demo, value, score, Counter([value]) if keep else None)
         for (demo, value), keep in zip(policy_sequences, counted_branches or [True] * len(policy_sequences))
     ]
 
@@ -276,7 +293,7 @@ def build_distribution_rewards(
             rollouts,
             truth,
             prior_strength if mode_prior_strength is None else mode_prior_strength,
-            clip,
+            score,
             balanced,
             counted,
             mode_levels,
@@ -292,7 +309,7 @@ def build_distribution_rewards(
     for (demo, modes, *_), keep in zip(rollouts, counted or [True] * len(rollouts)):
         own = Counter(modes) if keep else None
         mode_rewards.append(
-            sum(log_ratio(p_mode, q_mode, demo, mode, clip, own) for mode in modes) / len(modes) if modes else 0.0
+            sum(score_value(p_mode, q_mode, demo, mode, score, own) for mode in modes) / len(modes) if modes else 0.0
         )
     return sequence_rewards, mode_rewards
 
@@ -301,7 +318,7 @@ def distance_mode_rewards(
     rollouts: list[tuple],
     truth: list[tuple],
     prior_strength: float,
-    clip: float,
+    score: Score,
     balanced: bool = False,
     counted: list[bool] | None = None,
     levels: tuple = MODE_DISTANCE_LEVELS,
@@ -327,7 +344,7 @@ def distance_mode_rewards(
             continue
         exclude = q.own_counts_by_key(own if keep else [])
         values = [
-            max(-clip, min(clip, math.log(p.prob(demo, mode)) - math.log(q.prob(demo, mode, exclude_by_key=exclude))))
+            score(p.prob(demo, mode), q.prob(demo, mode, exclude_by_key=exclude))
             for demo, mode in own
         ]
         rewards.append(sum(values) / len(values))
@@ -338,7 +355,7 @@ def distance_band_rewards(
     rollouts: list[tuple],
     truth: list[tuple],
     prior_strength: float,
-    clip: float,
+    score: Score,
     balanced: bool = False,
     levels: tuple = DISTANCE_LEVELS,
     counted: list[bool] | None = None,
@@ -366,7 +383,7 @@ def distance_band_rewards(
             continue
         exclude = q.own_counts_by_key(own if keep else [])
         values = [
-            max(-clip, min(clip, math.log(p.prob(demo, band)) - math.log(q.prob(demo, band, exclude_by_key=exclude))))
+            score(p.prob(demo, band), q.prob(demo, band, exclude_by_key=exclude))
             for demo, band in own
         ]
         rewards.append(sum(values) / len(values))
@@ -386,7 +403,7 @@ def build_departure_rewards(
     rollouts: list[tuple[dict[str, Any], str, str] | None],
     truth: list[tuple[dict[str, Any], str, str]],
     prior_strength: float,
-    clip: float,
+    score: Score,
     balanced: bool = False,
     levels: tuple = LEVELS,
     counted: list[bool] | None = None,
@@ -416,10 +433,12 @@ def build_departure_rewards(
             rewards.append(0.0)
             continue
         demo, purpose, hour = item
-        value = math.log(p.prob(demo, hour, context=purpose)) - math.log(
-            q.prob(demo, hour, Counter([hour]) if keep else None, context=purpose)
+        rewards.append(
+            score(
+                p.prob(demo, hour, context=purpose),
+                q.prob(demo, hour, Counter([hour]) if keep else None, context=purpose),
+            )
         )
-        rewards.append(max(-clip, min(clip, value)))
     return rewards
 
 
@@ -480,7 +499,7 @@ def activity_start_rewards(
     rollouts: list[tuple],
     truth: list[tuple],
     prior_strength: float,
-    clip: float,
+    score: Score,
     balanced: bool = False,
     counted: list[bool] | None = None,
     levels: tuple = DISTANCE_LEVELS,
@@ -489,14 +508,14 @@ def activity_start_rewards(
 
     rollouts / truth: (demographics, activity types, arrival bands) from start_bins; a rollout
     without a realized schedule has no activities and gets 0."""
-    return distance_band_rewards(rollouts, truth, prior_strength, clip, balanced, levels, counted)
+    return distance_band_rewards(rollouts, truth, prior_strength, score, balanced, levels, counted)
 
 
 def work_schedule_rewards(
     rollouts: list[tuple[dict[str, Any], str] | None],
     truth: list[tuple[dict[str, Any], str]],
     prior_strength: float,
-    clip: float,
+    score: Score,
     balanced: bool = False,
     levels: tuple = LEVELS,
     counted: list[bool] | None = None,
@@ -514,7 +533,7 @@ def work_schedule_rewards(
     scale = policy_scale(len(policy_items), len(truth), balanced)
     q = CellDistribution(policy_items, vocabulary, prior_strength * scale, 0.5 * scale, levels=levels)
     return [
-        log_ratio(p, q, item[0], item[1], clip, Counter([item[1]]) if keep else None) if item else 0.0
+        score_value(p, q, item[0], item[1], score, Counter([item[1]]) if keep else None) if item else 0.0
         for item, keep in zip(rollouts, counted or [True] * len(rollouts))
     ]
 
@@ -523,7 +542,7 @@ def activity_dwell_rewards(
     rollouts: list[tuple],
     truth: list[tuple],
     prior_strength: float,
-    clip: float,
+    score: Score,
     balanced: bool = False,
     levels: tuple = DISTANCE_LEVELS,
     counted: list[bool] | None = None,
@@ -532,4 +551,4 @@ def activity_dwell_rewards(
 
     rollouts / truth: (demographics, activity types, dwell bands) from dwell_bins. The cells and
     the leave-one-out are those of the trip distance, with the activity type as the purpose."""
-    return distance_band_rewards(rollouts, truth, prior_strength, clip, balanced, levels, counted)
+    return distance_band_rewards(rollouts, truth, prior_strength, score, balanced, levels, counted)
