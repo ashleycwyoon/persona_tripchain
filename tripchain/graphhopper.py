@@ -78,9 +78,15 @@ class GraphHopperClient:
         if self.bike_speedup <= 0:
             raise ValueError("bike_walk_speedup must be positive")
         # Routing mode -> {intercept_min, slope}: travel time = intercept + slope x routed time,
-        # fitted to the KTDB survey by scripts/calibrate_travel_time.py. Absent: routed times.
+        # fitted to the KTDB survey by scripts/calibrate_travel_time.py. With knot_min and
+        # slope_after, the routed minutes beyond the knot have their own slope. Absent: routed times.
         self.calibration = {
-            mode: (float(params["intercept_min"]), float(params["slope"]))
+            mode: (
+                float(params["intercept_min"]),
+                float(params["slope"]),
+                float(params.get("knot_min", math.inf)),
+                float(params.get("slope_after", 0.0)),
+            )
             for mode, params in (config.get("travel_time_calibration") or {}).items()
         }
         # mode -> bit mask of the GTFS route types to leave out (needs the patched server).
@@ -137,11 +143,13 @@ class GraphHopperClient:
         """Travel-time fields of a route: the calibrated time and the routed one it came from."""
         if mode not in self.calibration:
             return {"travel_time_min": routed_min, "routed_travel_time_min": routed_min}
-        intercept, slope = self.calibration[mode]
+        intercept, slope, knot, after = self.calibration[mode]
+        calibrated = intercept + slope * min(routed_min, knot) + after * max(routed_min - knot, 0.0)
         return {
-            "travel_time_min": max(1.0, intercept + slope * routed_min),
+            "travel_time_min": max(1.0, calibrated),
             "routed_travel_time_min": routed_min,
-            "travel_time_calibration": f"{intercept:g}+{slope:g}x",
+            "travel_time_calibration": f"{intercept:g}+{slope:g}x"
+            + (f" up to {knot:g}, then {after:g}x" if knot < math.inf else ""),
         }
 
     def routes(

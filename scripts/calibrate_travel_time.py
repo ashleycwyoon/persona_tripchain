@@ -138,8 +138,36 @@ def band_shares(values: np.ndarray) -> np.ndarray:
     return np.histogram(values, bins=BINS)[0] / max(1, len(values))
 
 
+def calibrated(routed: np.ndarray, params: dict) -> np.ndarray:
+    knot = params.get("knot_min", np.inf)
+    beyond = params.get("slope_after", 0.0) * np.maximum(routed - knot, 0) if "knot_min" in params else 0.0
+    return params["intercept_min"] + params["slope"] * np.minimum(routed, knot) + beyond
+
+
+def fit_two_slopes(survey: np.ndarray, routed: np.ndarray) -> dict:
+    """Least absolute error fit with another slope beyond a knot, which is searched on a grid."""
+    best = None
+    for knot in np.quantile(routed, np.linspace(0.2, 0.9, 15)):
+        columns = np.c_[np.ones_like(routed), np.minimum(routed, knot), np.maximum(routed - knot, 0)]
+        weight = np.ones_like(survey)
+        for _ in range(40):  # iteratively reweighted least squares
+            root = np.sqrt(weight)
+            beta = np.linalg.lstsq(columns * root[:, None], survey * root, rcond=None)[0]
+            weight = 1 / np.maximum(np.abs(survey - columns @ beta), 1)
+        error = np.abs(survey - columns @ beta).mean()
+        if best is None or error < best[0]:
+            best = (error, knot, beta)
+    _, knot, (intercept, slope, after) = best
+    return {
+        "intercept_min": round(float(intercept), 2),
+        "slope": round(float(slope), 3),
+        "knot_min": round(float(knot), 1),
+        "slope_after": round(float(after), 3),
+    }
+
+
 def summary(survey: np.ndarray, routed: np.ndarray, params: dict | None) -> dict:
-    value = routed if params is None else params["intercept_min"] + params["slope"] * routed
+    value = routed if params is None else calibrated(routed, params)
     return {
         "trips": int(len(survey)),
         "survey_median": float(np.median(survey)),
@@ -157,8 +185,11 @@ def fit(args) -> None:
     check = load_trips(args.check) if args.check else {}
     calibration, report = {}, {}
     for mode, (survey, routed) in sorted(train.items()):
-        slope, intercept = np.polyfit(np.percentile(routed, QUANTILES), np.percentile(survey, QUANTILES), 1)
-        params = {"intercept_min": round(float(intercept), 2), "slope": round(float(slope), 3)}
+        if mode in args.two_slopes.split(","):
+            params = fit_two_slopes(survey, routed)
+        else:
+            slope, intercept = np.polyfit(np.percentile(routed, QUANTILES), np.percentile(survey, QUANTILES), 1)
+            params = {"intercept_min": round(float(intercept), 2), "slope": round(float(slope), 3)}
         calibration[mode] = params
         report[mode] = {"params": params, "train_before": summary(survey, routed, None), "train_after": summary(survey, routed, params)}
         if mode in check:
@@ -183,6 +214,7 @@ def main() -> None:
     f.add_argument("--trips", type=Path, required=True)
     f.add_argument("--check", type=Path)
     f.add_argument("--output", type=Path, required=True)
+    f.add_argument("--two-slopes", default="car", help="comma-separated modes with a second slope for long trips")
     f.set_defaults(run=fit)
     args = parser.parse_args()
     args.run(args)

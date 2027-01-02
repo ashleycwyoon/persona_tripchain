@@ -3,7 +3,7 @@
 # configs/framework_grpo_train_v3group.yaml.
 # Steps: train candidates (2 Student1 seeds x 2 Student2 samples) -> distribution weights measured
 # on them (scripts/measure_distribution_weights.py) -> GRPO of both Students from the SFT adapters
-# -> validation, compared with the dep run.
+# -> validation.
 # Every step leaves v3/$NAME/state/<name>.done; re-running skips finished steps.
 # Usage: [NAME=group] bash scripts/run_v3_group.sh
 # Needs GPUs 0 and 1 and GraphHopper. Environment: PYTHON, DATA_HOME, OUTPUT_HOME, HF_HUB_CACHE.
@@ -16,7 +16,8 @@ PY="${PYTHON:-python}"; NAME="${NAME:-group}"
 RUNS="${OUTPUT_HOME:-$HOME/outputs}/tripchain_1030"; DATA="${DATA_HOME:-$HOME/data}/tripchain_1030"
 V3="$RUNS/v3"; OUT="$V3/$NAME"; CANDS="$OUT/grpo_train"; D="$OUT/new_s1_new_s2"
 BASE_CFG=configs/framework_grpo_train_v3group.yaml; TRAIN_CFG="$OUT/train_config.yaml"; CFG=configs/framework_v3dep_validation.yaml
-N=2653; N_TRAIN=18574; GT=$DATA/processed_v3/validation/ground_truth_tripmode.jsonl
+GT=$DATA/processed_v4/validation/ground_truth_tripmode.jsonl
+N=$(wc -l < "$GT"); N_TRAIN=$(wc -l < "$DATA/processed_v4/train/ground_truth_tripmode.jsonl")
 SFT1="$RUNS/runs/student1_v3_sft/final"; SFT2="$RUNS/runs/student2_v3dep_sft/final"
 A1="$OUT/grpo/student1/final"; A2="$OUT/grpo/student2/final"; LOCK="$V3/.rollout.lock"
 export INFERENCE_CPU_THREADS="${INFERENCE_CPU_THREADS:-4}" PYTHONUNBUFFERED=1
@@ -84,8 +85,6 @@ step val_refine flock "$LOCK" $PY scripts/refine_infeasible.py --config "$CFG" \
   --level1-attempts 1 --workers 4 --gpus 0,1 || return 1
 step val_eval $PY scripts/evaluate_population.py --ground-truth "$GT" --student1 "$D/student1.jsonl" \
   --student2 "$D/student2.jsonl" --rollouts "$D/rollouts.jsonl" --output-dir "$OUT/analysis/new_s1_new_s2" --limit "$N" || return 1
-step boot_dep $PY scripts/bootstrap_pair.py --truth "$GT" --a "$V3/dep/new_s1_new_s2/rollouts.jsonl" \
-  --b "$D/rollouts.jsonl" --labels "dep,$NAME" --workers 8 --output "$OUT/analysis/bootstrap_dep_vs_$NAME.json" || return 1
 echo "v3 $NAME finished ($(date))"
 }
 main "$@"; exit $?

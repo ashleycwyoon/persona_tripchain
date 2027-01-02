@@ -233,7 +233,7 @@ to `$OUT/v3/group/`:
 - `grpo_train/`: the train candidates; `train_config.yaml`; `updates/`: the training records
 - `grpo/student{1,2}/final`: the GRPO adapters
 - `new_s1_new_s2/`: the validation answers and `rollouts.jsonl`
-- `analysis/`: `metrics.json` and the paired bootstrap against `$OUT/v3/dep`
+- `analysis/`: `metrics.json`
 - `logs/`: one log per step; `state/`: the finished steps
 
 To try the chain on two people first, run `scripts/run_student_inference.py`

@@ -23,8 +23,8 @@ from .trip_modes import ROUTING, mode_preference_from_trips
 
 
 def can_drive(demographics: dict[str, Any]) -> bool:
-    value = demographics.get("can_drive")
-    return isinstance(value, str) and value.strip().casefold() == "yes"
+    """False for a person who said so; a question left blank does not rule driving out."""
+    return str(demographics.get("can_drive") or "").strip().casefold() != "no"
 
 
 def _mode_ranks(record: dict[str, Any]) -> dict[str, int]:

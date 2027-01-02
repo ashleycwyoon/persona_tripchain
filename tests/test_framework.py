@@ -1443,3 +1443,48 @@ def test_a_dong_without_a_medical_building_uses_the_class_of_clinics():
     shop, home, hospital = (None, "제1종근린생활시설"), (None, "공동주택"), ("hospital", "의료시설")
     assert semantic_mask(dong(shop, home), "medical", mapping, 0.8).tolist() == [True, False]
     assert semantic_mask(dong(shop, home, hospital), "medical", mapping, 0.8).tolist() == [False, False, True]
+
+
+def test_a_blank_licence_answer_does_not_rule_driving_out():
+    layers = [[poi("h")], [poi("w")], [poi("h")]]
+    config = optimizer_config(["walk", "bus", "subway", "car"])
+
+    def violations(demographics):
+        record = {**trip_mode_record(["car_driver", "car_driver"]), "demographics": demographics}
+        return [edge["mode_fallback"] for edge in optimize_chain(record, layers, FakeClient(), config)[0]["edges"]]
+
+    assert violations({"can_drive": "yes"}) == violations({}) == [False, False]
+    assert violations({"can_drive": "no"}) == [True, True]
+
+
+def test_travel_time_calibration_can_change_its_slope_on_long_trips():
+    base = {"base_url": "http://x", "service_date": "2026-08-06", "timezone_offset": "+09:00", "timeout_sec": 30}
+    car = {"intercept_min": 6.0, "slope": 3.0, "knot_min": 10.0, "slope_after": 1.5}
+    client = GraphHopperClient({**base, "travel_time_calibration": {"car": car, "bus": {"intercept_min": 1, "slope": 2}}})
+    minutes = lambda mode, routed: client._timed(mode, routed)["travel_time_min"]
+    assert (minutes("car", 5), minutes("car", 10), minutes("car", 20)) == (21.0, 36.0, 51.0)
+    assert minutes("bus", 20) == 41.0
+
+
+def test_only_answers_that_cannot_be_true_are_left_out():
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+    from build_survey_split import impossible_answer
+
+    def reason(mode, minutes, km, age=40):
+        stays = [
+            {"activity_type": "home", "location": {}, "start_time_min": 0, "dwell_time_min": 300},
+            {"activity_type": "work", "location": {}, "start_time_min": 300 + minutes, "dwell_time_min": 480},
+        ]
+        day = {"activity_sequence": ["home", "work"], "activities": stays, "trip_modes": [mode]}
+        return impossible_answer(day, age, lambda *_: km)
+
+    assert "walk" in reason("walk", 25, 9.0)
+    assert reason("subway", 25, 9.0) is None
+    # A long walk is possible, and five minutes of rounding are allowed for.
+    assert reason("walk", 120, 9.0) is None
+    assert reason("walk", 10, 1.9) is None
+    # A place outside Seoul has no distance to check.
+    assert reason("walk", 1, None) is None
+    assert reason("walk", 30, 1.0, age=12) == "work at age 12"
