@@ -210,12 +210,18 @@ def _leg_count(environment: dict[str, Any]) -> int:
     return max(0, len(sequence) - 1)
 
 
+# Failure reason of a home dong that has no home in the building catalog (tripchain/poi.py).
+NO_HOME = "NO_HOME_POI"
+
+
 def can_be_carried_out(environment: dict[str, Any]) -> bool | None:
-    """Whether the day ends in time and every trip can be made in its mode; None if not judged.
+    """Whether the day ends in time and every trip can be made in its mode; None if not judged:
+    a stay outside Seoul, or a home dong without a home in the building catalog, which no
+    answer can change.
 
     A mode that cannot be used at all (driving without a licence or where the car is not, no
     route) fails the day. A very long walk does not: it is possible."""
-    if environment.get("status") == "outside_poi_coverage":
+    if environment.get("status") == "outside_poi_coverage" or NO_HOME in str(environment.get("failure_reason")):
         return None
     return bool(environment.get("feasible")) and not int((environment.get("violations") or {}).get("mode_count", 0))
 

@@ -6,6 +6,7 @@ import copy
 from typing import Any, Callable
 
 from .environment import TripChainEnvironment
+from .rewards import NO_HOME
 
 
 # (record, environment result) -> record with that Student's output regenerated.
@@ -31,12 +32,15 @@ def refine_inference(
     regenerate_student2: Student2Regenerator | None = None,
     regenerate_student1: Student1Regenerator | None = None,
     level1_attempts: int = 1,
+    level3_attempts: int = 5,
 ) -> dict[str, Any]:
     """Bounded inference-only escalation; repair actions are not policy-trained.
 
     Lv.1 changes only the deterministic POI sampling seed. Lv.2 asks Student2
     to regenerate its spatial/dwell/preference decision. Lv.3 asks Student1 to
-    regenerate the activity/persona decision and then requires Student2 again.
+    regenerate the activity/persona decision and then requires Student2 again, up to
+    level3_attempts times. A home dong without a home in the building catalog stops the
+    loop: every new day starts from the same home.
     The callbacks make policy inference replaceable without coupling the
     non-learning environment to a particular LLM runtime.
     """
@@ -89,10 +93,13 @@ def refine_inference(
             return finished
 
     if regenerate_student1 is not None and regenerate_student2 is not None:
-        record = regenerate_student1(record, result)
-        record = regenerate_student2(record, result)
-        result = evaluate(record, "lv3_student1", 1, seed_offset=level1_attempts + 2)
-        if finished := done(record, result):
-            return finished
+        for attempt in range(1, level3_attempts + 1):
+            if NO_HOME in str(result.get("failure_reason")):
+                break
+            record = regenerate_student1(record, result)
+            record = regenerate_student2(record, result)
+            result = evaluate(record, "lv3_student1", attempt, seed_offset=level1_attempts + 1 + attempt)
+            if finished := done(record, result):
+                return finished
 
     return {"status": "infeasible", "record": record, "environment": result, "repair_history": history}

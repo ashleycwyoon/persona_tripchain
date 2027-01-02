@@ -57,8 +57,8 @@ car is not, no route) is made by the quickest mode instead and counted as a mode
   and the trip mode, the last two on the activities matched with the surveyed day. An answer
   that fits everybody, such as home-work-home or the home dong, gains nothing by itself.
   A walk of more than 90 minutes takes a fixed amount off the trip mode. For Student2,
-  feasibility is a condition and not a score: an answer that can be carried out beats one that
-  cannot, and a pair of two that cannot is left out. Student1 gets feasibility as a score.
+  feasibility is a condition and not a score: an answer that cannot be carried out always gets
+  -1, and one that can gets +1 next to it. Student1 gets feasibility as a score.
 - *Distribution rewards* say whether the share of an answer is right: P/Q - 1, where P is the
   surveyed and Q the generated share among similar people (occupation and age group). They are
   0 when the share is right. Student1 has one, the whole activity sequence; Student2 has the

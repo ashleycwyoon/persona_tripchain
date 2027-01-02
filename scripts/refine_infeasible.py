@@ -2,7 +2,7 @@
 """Refine infeasible rollouts with the bounded iterative refinement of tripchain/refinement.py.
 
 Lv.1 redraws the POIs, Lv.2 regenerates Student2, Lv.3 regenerates Student1 and
-then Student2. Refinement is inference-only: it is not part of the rewards or
+then Student2, up to --level3-attempts times. Refinement is inference-only: it is not part of the rewards or
 of GRPO training. Rows that are already feasible, or outside the POI catalog,
 are copied unchanged.
 
@@ -36,7 +36,7 @@ from tripchain.common import (  # noqa: E402
 )
 
 
-def refine_row(row, policies, targets, cfg, level1_attempts):
+def refine_row(row, policies, targets, cfg, level1_attempts, level3_attempts):
     """Refine one rollout row and return it in the rollout format, with its repair history."""
     from tripchain.refinement import refine_inference
     from tripchain.rewards import score_rollout
@@ -66,6 +66,7 @@ def refine_row(row, policies, targets, cfg, level1_attempts):
         regenerate_student2=policies.regenerate_student2,
         regenerate_student1=policies.regenerate_student1,
         level1_attempts=level1_attempts,
+        level3_attempts=level3_attempts,
     )
     reward = score_rollout(res["record"], target, res["environment"], cfg)
     return {
@@ -127,7 +128,7 @@ def run_worker(args, rows: list[dict]) -> None:
     with output.open("a", encoding="utf-8") as handle:
         for row in tqdm(pending, desc=f"Refining shard {args.shard_index}", disable=args.no_progress):
             try:
-                refined = refine_row(row, policies, targets, cfg, args.level1_attempts)
+                refined = refine_row(row, policies, targets, cfg, args.level1_attempts, args.level3_attempts)
             except Exception as exc:
                 refined = {**row, "refine_error": f"{type(exc).__name__}: {exc}"}
             append_jsonl(handle, refined)
@@ -141,6 +142,7 @@ def main() -> None:
     parser.add_argument("--student1-adapter", default=None)
     parser.add_argument("--student2-adapter", default=None)
     parser.add_argument("--level1-attempts", type=int, default=1)
+    parser.add_argument("--level3-attempts", type=int, default=5)
     parser.add_argument("--gpu", type=int, default=0, help="GPU for --workers 1")
     parser.add_argument("--gpus", default=None, help="comma-separated GPUs for --workers > 1")
     parser.add_argument("--workers", type=int, default=1)
@@ -183,6 +185,8 @@ def main() -> None:
                 str(output_path),
                 "--level1-attempts",
                 str(args.level1_attempts),
+                "--level3-attempts",
+                str(args.level3_attempts),
                 "--gpu",
                 gpus[index % len(gpus)],
                 "--num-shards",

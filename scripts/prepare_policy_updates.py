@@ -12,8 +12,8 @@ rollout's trace, with the settings in --config:
 - Distribution rewards (tripchain/distribution_reward.py), P/Q - 1, added as they are.
 - Each Student's advantages are divided by one std pooled over all of its groups.
 - A day that cannot be carried out (tripchain/rewards.py can_be_carried_out) comes first for
-  Student2: when only some answers of a branch can, these get +1 and the others -1, whatever
-  their rewards; when none can, the branch is left out.
+  Student2: in a branch with such an answer, it gets -1 and an answer that can be carried out
+  +1, whatever their rewards. Two that cannot both get -1.
 
 Every value of a Student2 answer is trained with the advantage of its own variable
 (tripchain/token_credit.py), the rest of the answer with the whole answer's.
@@ -125,18 +125,13 @@ def student1_returns(rows: list[dict], rewards_config: dict) -> list[float]:
     return [value - weight * row["rewards"]["components"]["feasibility"] for row, value in zip(rows, returns)]
 
 
-def split_by_feasibility(groups: list[tuple[str, list[dict]]]) -> tuple[list, list, int]:
-    """Student2 groups to compare by reward, groups decided by feasibility, and the number left out."""
-    compared, decided, left_out = [], [], 0
+def split_by_feasibility(groups: list[tuple[str, list[dict]]]) -> tuple[list, list]:
+    """Student2 groups to compare by reward, and groups decided by feasibility."""
+    compared, decided = [], []
     for person, rows in groups:
         passed = [row["rewards"]["can_be_carried_out"] for row in rows]
-        if None in passed or all(passed):
-            compared.append((person, rows))
-        elif any(passed):
-            decided.append((person, rows))
-        else:
-            left_out += 1
-    return compared, decided, left_out
+        (compared if None in passed or all(passed) else decided).append((person, rows))
+    return compared, decided
 
 
 def student2_groups(people: People, min_group_size: int) -> list[tuple[str, list[dict]]]:
@@ -359,7 +354,7 @@ def student2_record(person: str, row: dict, value: float, advantage: float, part
 
 def student2_records(people: People, rewards_config: dict, min_group_size: int) -> Iterator[dict]:
     """One record per Student2 answer, compared with the answers of its branch."""
-    compared, decided, _ = split_by_feasibility(student2_groups(people, min_group_size))
+    compared, decided = split_by_feasibility(student2_groups(people, min_group_size))
     returns = [[row["rewards"]["returns"]["student2"] for row in rows] for _, rows in compared]
     terms = [[sum(row["rewards"]["distribution_parts"].values()) for row in rows] for _, rows in compared]
     advantages, scale = pooled_advantages(returns, terms)
@@ -406,12 +401,11 @@ def main() -> None:
     counts["unjudged_rollouts"] = sum(row["status"] == UNJUDGED for row in rows)
     counts["skipped_student1_people"] = sum(len(branches) < args.min_group_size for branches in people.values())
     groups = student2_groups(people, args.min_group_size)
-    compared, decided, left_out = split_by_feasibility(groups)
+    compared, decided = split_by_feasibility(groups)
     counts["student2_branches"] = {
         "too_small": sum(len(branches) for branches in people.values()) - len(groups),
         "compared_by_reward": len(compared),
         "decided_by_feasibility": len(decided),
-        "left_out_none_feasible": left_out,
     }
     output_dir = Path(args.output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)

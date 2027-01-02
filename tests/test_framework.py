@@ -1111,6 +1111,8 @@ def test_impossible_modes_cost_student1_their_share_and_fail_the_day_for_student
     assert (clean["can_be_carried_out"], one["can_be_carried_out"]) == (True, False)
     assert rewards(4, feasible=False)["can_be_carried_out"] is False
     assert rewards(0, status="outside_poi_coverage", feasible=None)["can_be_carried_out"] is None
+    # No home in the building catalog of the home dong: no answer can change that.
+    assert rewards(0, feasible=False, failure_reason="ValueError:NO_HOME_POI:1")["can_be_carried_out"] is None
 
 
 def test_a_very_long_walk_is_possible_but_costs_mode_points():
@@ -1366,7 +1368,7 @@ def test_feasibility_comes_before_the_rewards_of_student2():
             # Only one can: it wins, whatever its reward.
             ("B", "1", (0.0, 0.0), True),
             ("B", "2", (0.0, 50.0), False),
-            # None can: left out.
+            # None can: neither is encouraged.
             ("C", "1", (0.0, 1.0), False),
             ("C", "2", (0.0, 2.0), False),
             # A day outside Seoul is not judged, so the rewards decide.
@@ -1375,7 +1377,7 @@ def test_feasibility_comes_before_the_rewards_of_student2():
         ]
     )
     records = {row["rollout_id"]: row["group_advantage"] for row in ppu.student2_records(people, REWARDS["rewards"], 2)}
-    assert records == pytest.approx({"A-1": -1.0, "A-2": 1.0, "B-1": 1.0, "B-2": -1.0, "D-1": -1.0, "D-2": 1.0})
+    assert records == pytest.approx({"A-1": -1.0, "A-2": 1.0, "B-1": 1.0, "B-2": -1.0, "C-1": -1.0, "C-2": -1.0, "D-1": -1.0, "D-2": 1.0})
 
 
 def test_student1_returns_leave_feasibility_out_of_a_group_with_an_unjudged_day():
@@ -1405,3 +1407,33 @@ def test_distribution_weights_give_every_term_one_spread_and_the_individual_rewa
     source.write_text("rewards:\n  weights:\n    trip_mode: 0.5\n  distribution:\n    trip_mode: 0.1\n")
     write_config(str(source), str(tmp_path / "new.yaml"), {"trip_mode": 0.25})
     assert (tmp_path / "new.yaml").read_text() == source.read_text().replace("0.1", "0.250")
+
+
+@pytest.mark.parametrize(
+    ("works_at", "reason", "levels"),
+    [
+        (3, "NO_FEASIBLE_GLOBAL_COMBINATION", ["initial", "lv1_poi", "lv2_student2"] + ["lv3_student1"] * 3),
+        (99, "NO_FEASIBLE_GLOBAL_COMBINATION", ["initial", "lv1_poi", "lv2_student2"] + ["lv3_student1"] * 5),
+        (1, "ValueError:NO_HOME_POI:1", ["initial", "lv1_poi", "lv2_student2"]),
+    ],
+)
+def test_refinement_writes_the_day_again_up_to_five_times(monkeypatch, works_at, reason, levels):
+    from tripchain import refinement
+
+    class Environment:
+        def __init__(self, config):
+            pass
+
+        def evaluate(self, record):
+            feasible = record["version"] >= works_at
+            return {"feasible": feasible, "status": "ok" if feasible else "failed", "failure_reason": reason}
+
+    monkeypatch.setattr(refinement, "TripChainEnvironment", Environment)
+    result = refinement.refine_inference(
+        {"version": 0},
+        {"poi_sampling": {"seed": 1}},
+        regenerate_student2=lambda record, environment: record,
+        regenerate_student1=lambda record, environment: {"version": record["version"] + 1},
+    )
+    assert [step["level"] for step in result["repair_history"]] == levels
+    assert result["status"] == ("ok" if works_at == 3 else "infeasible")
