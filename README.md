@@ -138,6 +138,9 @@ You must supply these inputs under `$DATA_HOME`:
   `office`, `leisure`, `tourism`, `healthcare`, `building`).
 - `tripchain_1030/external/GraphHopper/` with `graphhopper-web-11.0.jar`, a JDK 17
   in `.jdk17/`, `gtfs.zip` and `config-pt-rebuilt.yml`.
+- `tripchain_1030/external/osm/` with `south-korea-220101.osm.pbf` and `south-korea-260714.osm.pbf`
+  (Geofabrik) and `HangJeongDong_ver_20211001.geojson`, for `scripts/restore_demolished_homes.py`: it
+  adds the homes demolished since the survey to the POI catalog. Run it once before the rollouts.
 
 Datasets are written to `$DATA_HOME/tripchain_1015` and `$DATA_HOME/tripchain_1030`,
 and results to the same two folder names under `$OUTPUT_HOME`. The names are the

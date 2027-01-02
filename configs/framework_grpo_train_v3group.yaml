@@ -10,7 +10,7 @@ paths:
   model_cache: ${HF_HUB_CACHE}
   ground_truth_reference: ${DATA_ROOT}/processed_v3/train/ground_truth_tripmode.jsonl
   location_lookup_source: ${DATA_HOME}/tripchain_1015/processed/train/location_dwell_mode_preference.jsonl
-  indexed_poi_catalog: ${DATA_HOME}/tripchain_1015/processed/testing/seoul_poi_catalog_by_admin_dong.parquet
+  indexed_poi_catalog: ${DATA_ROOT}/external/seoul_poi_catalog.parquet
   poi_category_map: configs/poi_category_map.yaml
   student1_predictions: ${OUTPUT_ROOT}/student1_predictions.jsonl
   student2_predictions: ${OUTPUT_ROOT}/student2_predictions.jsonl
