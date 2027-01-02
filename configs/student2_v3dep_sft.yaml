@@ -1,5 +1,5 @@
 # Student2 SFT (scripts/train_student2_tripmode.py) with the departure time instead of the first dwell
-# (scripts/build_sft_v3dep.py; tripchain/stay_times.py), otherwise as configs/student2_v3_sft.yaml: the v3 train split (days as surveyed, no round-trip merge; scripts/build_v3.py) with household / student / work context in the
+# (scripts/build_sft_v3dep.py; tripchain/stay_times.py) on the v3 train split (days as surveyed, no round-trip merge; scripts/build_v3.py) with household / student / work context in the
 # user demographics, built by scripts/build_sft_v2ctxt.py (targets from the Teacher that saw the context).
 # The base model is downloaded to the Hugging Face hub cache ($HF_HUB_CACHE or $HF_HOME);
 # add `cache_dir: <path>` under `model:` to use another directory.

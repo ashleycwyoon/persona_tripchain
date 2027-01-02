@@ -2,7 +2,7 @@
 """Student2 SFT (QLoRA): P(reasoning2, location_dwell_by_activity, trip_modes | demographics, Student1 output).
 
 The target carries one main mode per trip (`trip_modes`). Options: --config (default
-configs/student2_v2_sft.yaml), --gpu, --dry-run (validate the data and the assistant-only
+configs/student2_v3dep_sft.yaml), --gpu, --dry-run (validate the data and the assistant-only
 loss mask without training), --max-train-rows and --resume-from-checkpoint.
 """
 
@@ -123,7 +123,7 @@ def validate_jsonl(path: Path, time_format: str = "dwell") -> int:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", type=Path, default=ROOT / "configs" / "student2_v2_sft.yaml")
+    parser.add_argument("--config", type=Path, default=ROOT / "configs" / "student2_v3dep_sft.yaml")
     parser.add_argument("--gpu", type=int, default=0)
     parser.add_argument("--dry-run", action="store_true", help="validate data and tokenizer masking only")
     parser.add_argument("--max-train-rows", type=int, default=0)

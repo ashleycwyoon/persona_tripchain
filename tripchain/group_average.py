@@ -1,7 +1,7 @@
 """How well an answer fits the other people of a group: the part of an individual score that
 says nothing about the person.
 
-With rewards.subtract_group_average, every individual score is
+Every individual score of the training (scripts/prepare_policy_updates.py) is
 
     score(answer, own surveyed day) - mean score(answer, surveyed days of similar people)
 
@@ -21,7 +21,7 @@ import random
 from collections import Counter, defaultdict
 from typing import Any
 
-from .distribution_reward import DISTANCE_LEVELS, LEVELS, CellDistribution, cell_keys
+from .distribution_reward import ACTIVITY_LEVELS, CellDistribution, cell_keys
 from .rewards import location_match, weighted_overlap_reward
 
 # People of the parent group that count in a small group's mode shares.
@@ -59,7 +59,7 @@ class GroupAverage:
         rng = random.Random(seed)
         members: dict[tuple, list[str]] = defaultdict(list)
         for person, demo in self.demographics.items():
-            for key in cell_keys(demo, None, LEVELS):
+            for key in cell_keys(demo):
                 members[key].append(person)
         for group in members.values():
             rng.shuffle(group)
@@ -83,12 +83,12 @@ class GroupAverage:
                     self._destinations[group, kind][place] += 1
                 self._own_destinations[person, kind][place] += 1
             own = [
-                ({**demo, "trip_purpose": kind}, str(mode))
+                ({**demo, "purpose": kind}, str(mode))
                 for kind, mode in zip(self.days[person][0][1:], targets[person].get("trip_modes") or [])
             ]
             self._own_trips[person] = own
             trips += own
-        self._modes = CellDistribution(trips, {mode for _, mode in trips}, MODE_PRIOR_STRENGTH, levels=DISTANCE_LEVELS)
+        self._modes = CellDistribution(trips, {mode for _, mode in trips}, MODE_PRIOR_STRENGTH, ACTIVITY_LEVELS)
 
     @staticmethod
     def _home(demo: dict[str, Any]) -> dict[str, Any]:
@@ -104,7 +104,7 @@ class GroupAverage:
     def _mates(self, person: str) -> list[str]:
         """`people` others: of the person's own cell, then of its parents."""
         mates: list[str] = []
-        for key in cell_keys(self.demographics[person], None, LEVELS):
+        for key in cell_keys(self.demographics[person]):
             for other in self._members[key][: 2 * self.people + 1]:
                 if other != person and other not in mates:
                     mates.append(other)
@@ -142,5 +142,5 @@ class GroupAverage:
         return sum((count - own[place]) * match(place) for place, count in places.items()) / others
 
     def mode(self, person: str, activity: str, mode: str) -> float:
-        demo = {**self.demographics[person], "trip_purpose": activity}
-        return self._modes.prob(demo, mode, exclude_by_key=self._modes.own_counts_by_key(self._own_trips[person]))
+        demo = {**self.demographics[person], "purpose": activity}
+        return self._modes.prob(demo, mode, self._modes.own_counts(self._own_trips[person]))

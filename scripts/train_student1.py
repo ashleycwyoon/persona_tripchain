@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Student1 SFT (QLoRA): P(persona_bundle, reasoning1, activity_sequence | demographics).
 
-Options: --config (default configs/student1_v2_sft.yaml), --gpu, --dry-run (validate the
+Options: --config (default configs/student1_v3_sft.yaml), --gpu, --dry-run (validate the
 data and the assistant-only loss mask without training), --max-train-rows and
 --resume-from-checkpoint.
 """
@@ -77,7 +77,7 @@ def validate_jsonl(path: Path) -> int:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", type=Path, default=ROOT / "configs" / "student1_v2_sft.yaml")
+    parser.add_argument("--config", type=Path, default=ROOT / "configs" / "student1_v3_sft.yaml")
     parser.add_argument("--gpu", type=int, default=0)
     parser.add_argument("--dry-run", action="store_true", help="validate data and tokenizer masking only")
     parser.add_argument("--max-train-rows", type=int, default=0)

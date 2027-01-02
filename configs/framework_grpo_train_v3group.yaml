@@ -1,6 +1,4 @@
-# GRPO rollouts and rewards on the train split, for both Students. As framework_grpo_train_v3dep.yaml,
-# with two rules for every score: an individual score counts what fits this person better than
-# similar people, and a distribution score is P/Q - 1.
+# GRPO rollouts and rewards on the train split, for both Students (scripts/run_v3_group.sh).
 paths:
   # Train split only; validation uses configs/framework_v3dep_validation.yaml.
   # test_demographics is the generic Student1 input key read by tripchain/inference.py.
@@ -91,62 +89,14 @@ optimization:
   fallback_fastest: true
 
 rewards:
-  # Location, dwell, trip mode and start time divide by the matched activities instead of the
-  # longer sequence, so a sequence difference is counted once (tripchain/rewards.py).
-  matched_denominator: true
-  # Home stays are left out of the location reward: the home dong is in the input.
-  location_excludes_home: true
-  # Activity-sequence reward: lcs_f1, meteor or weighted_overlap (tripchain/rewards.py).
-  activity_metric: weighted_overlap
-  # Activity, location and trip mode: minus what the same answer scores on average against
-  # similar people (tripchain/group_average.py), so an answer that fits everybody gains nothing.
-  subtract_group_average: true
-  # Each Student2 value is trained with its own variable's advantage (tripchain/token_credit.py).
-  student2_credit: per_variable
+  # Individual rewards: what fits this person better than similar people (tripchain/rewards.py,
+  # tripchain/group_average.py). Times that change from day to day have distribution rewards only.
   weights:
     activity: 1.0
     location: 1.0
-    # 0: times that change from day to day are scored by the distribution terms only.
-    dwell: 0.0
-    # One main mode per trip (tripchain/trip_modes.py); replaces the person-level ranking.
+    # One main mode per trip (tripchain/trip_modes.py).
     trip_mode: 0.5
     feasibility: 1.5
-    # Realized start of each activity vs this person's GT start (rewards.start_time_reward).
-    start_time: 0.0
-    # This person's first departure (Student2's first dwell) vs the GT one (rewards.first_departure_reward).
-    first_departure: 0.0
-  # Distribution reward: weight of each term (tripchain/distribution_reward.py). Every term of a
-  # Student has the same spread, and the individual reward half of the advantage variance:
-  # scripts/measure_distribution_weights.py <rollouts> --individual-share 0.5 0.5. Measure them
-  # again on new candidates.
-  distribution:
-    # ratio: min(P/Q, ratio_cap) - 1, which is 0 for a right share and needs no centering.
-    form: ratio
-    ratio_cap: 5.0
-    # Q is smoothed by the same number of people as P.
-    balanced_smoothing: true
-    # People of the parent cell mixed into every cell. Small values whose 5-fold log-loss on the
-    # train survey is close to the best one (100: within 1.4%; mode and distance 40: within 0.1%).
-    prior_strength: 100.0
-    # Student1.
-    sequence: 0.342
-    # Sequences surveyed less often are counted by class; never surveyed ones score 0.
-    sequence_min_count: 50
-    # Student2.
-    trip_mode: 0.186
-    # Mode cells: trip distance band x demographics.
-    trip_mode_cells: distance
-    trip_mode_prior_strength: 40.0
-    trip_distance: 0.230
-    trip_distance_prior_strength: 40.0
-    first_departure: 0.183
-    # First arrival at work (trains the departure) and work time given the arrival (the dwell).
-    work_arrival: 0.273
-    work_hours: 0.209
-    activity_dwell: 0.326
-  dwell_tolerance_min: 120.0
-  start_time_tolerance_min: 60.0
-  first_departure_tolerance_min: 60.0
   future_discount: 0.95
   # bonus - infeasible_penalty (infeasible day) - time_per_minute x minutes past the day's end
   # - the mode penalty, for the modes of a feasible day that could not be routed.
@@ -154,7 +104,28 @@ rewards:
     bonus: 1.0
     infeasible_penalty: 2.0
     time_per_minute: 0.01
-    # Student1: x the share of the day's legs. tripchain/rewards.py feasibility_reward.
+    # Student1: x the share of the day's legs. Student2: x the number of legs.
     mode_share_penalty: 1.0
-    # Student2: x the number of legs.
     student2_mode_per_violation: 0.5
+  # Distribution rewards: P/Q - 1 (tripchain/distribution_reward.py) and the weight of each term.
+  # Every term of a Student has the same spread, and the individual reward half of the advantage
+  # variance: scripts/measure_distribution_weights.py measures them again on new candidates.
+  distribution:
+    # The largest P/Q that counts.
+    ratio_cap: 5.0
+    # People of the parent cell mixed into every cell. Small values whose 5-fold log-loss on the
+    # train survey is close to the best one (100: within 1.4%; trip mode and distance 40: within 0.1%).
+    prior_strength: 100.0
+    trip_prior_strength: 40.0
+    # Sequences surveyed less often are counted by class; never surveyed ones score 0.
+    sequence_min_count: 50
+    # Student1.
+    sequence: 0.342
+    # Student2.
+    trip_mode: 0.186
+    trip_distance: 0.230
+    first_departure: 0.183
+    # First arrival at work (trains the departure) and work time given the arrival (the dwell).
+    work_arrival: 0.273
+    work_hours: 0.209
+    activity_dwell: 0.326

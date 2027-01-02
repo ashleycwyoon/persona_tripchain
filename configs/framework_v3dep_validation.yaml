@@ -1,4 +1,4 @@
-# v3 run (scripts/run_v3.sh): validation split of processed_v3 with the processed_v2ctx demographics,
+# Validation (scripts/run_v3_group.sh): validation split of processed_v3 with the processed_v2ctx demographics,
 # the v3 SFT adapters and calibrated simulator travel times.
 paths:
   # Files under ${DATA_HOME}/tripchain_1015 are written by the upstream preprocessing (see README).
@@ -88,24 +88,20 @@ optimization:
   fallback_fastest: true
 
 rewards:
+  # Individual rewards: stored with the rollouts for reference (tripchain/rewards.py).
   weights:
     activity: 1.0
     location: 1.0
-    dwell: 1.0
-    # One main mode per trip (tripchain/trip_modes.py); replaces the person-level ranking.
+    # One main mode per trip (tripchain/trip_modes.py).
     trip_mode: 0.5
     feasibility: 1.5
-    # Realized start of each activity vs this person's GT start (rewards.start_time_reward).
-    start_time: 1.0
-  dwell_tolerance_min: 120.0
-  start_time_tolerance_min: 60.0
   future_discount: 0.95
+  # bonus - infeasible_penalty (infeasible day) - time_per_minute x minutes past the day's end
+  # - the mode penalty, for the modes of a feasible day that could not be routed.
   feasibility:
     bonus: 1.0
+    infeasible_penalty: 2.0
     time_per_minute: 0.01
-    route_per_leg: 0.5
-    # Unroutable Student2 modes as a share of the day's legs (1.0 = every leg);
-    # a per-leg count penalized long days. tripchain/rewards.py feasibility_reward.
+    # Student1: x the share of the day's legs. Student2: x the number of legs.
     mode_share_penalty: 1.0
-    activity_per_violation: 0.5
-
+    student2_mode_per_violation: 0.5

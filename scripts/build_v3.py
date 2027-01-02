@@ -10,8 +10,11 @@ from processed_v2 need new Teacher labels:
                 processed_v3/teacher_relabel/ (scripts/build_teacher_relabel_inputs.py),
                 processed_v3/sft_build/ (processed_v2/sft_build with their rows replaced),
                 processed_v3/teacher_input/ (their Teacher inputs with the household context)
-    teacher  the scripts/run_v2ctxt.sh Teacher command on processed_v3/teacher_input,
-             --output-prefix <relabel-prefix>
+    teacher  python scripts/run_teacher_2gpu.py --python scripts/teacher_ctx_python --gpus 0,1
+             --model Qwen/Qwen2.5-32B-Instruct-AWQ --batch-size 32 --gpu-memory-utilization 0.95
+             --max-new-tokens 900 --max-retries 10 --retry-temperature 0.2
+             --demographics, --activity, --spatial: the files of processed_v3/teacher_input
+             --output-prefix <relabel-prefix> --resume
     labels   python scripts/build_v3.py labels <v2-teacher-prefix> <relabel-prefix> <v3-teacher-prefix>
              (the v2 context-Teacher shards with the changed people replaced)
     sft      python scripts/build_sft_v2ctxt.py --v2-dir processed_v3 --out processed_v3ctxt

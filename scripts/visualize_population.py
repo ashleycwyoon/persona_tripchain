@@ -521,10 +521,7 @@ def fig_location(pops: dict, out: Path, summary: dict):
 
 
 def fig_rewards(pops: dict, out: Path):
-    mode = (
-        "trip_mode" if all("trip_mode" in p["rewards"] for name in POPS[1:] for p in pops[name]) else "mode_preference"
-    )
-    components = ["activity", "location", "dwell", mode, "feasibility"]
+    components = ["activity", "location", "trip_mode", "feasibility"]
     fig, ax = plt.subplots(figsize=(12, 4.5))
     models = POPS[1:]
     width = 0.7 / len(models)
