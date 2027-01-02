@@ -28,6 +28,10 @@ ACTIVITY_MAP = {
 }
 
 
+# Activities a person goes back to in the same building, as to their workplace after lunch.
+FIXED_PLACES = ("work", "school")
+
+
 def _location_key(location: dict[str, Any]) -> tuple[str, str]:
     return (
         " ".join(str(location.get("administrative_dong_name") or "").split()).casefold(),
@@ -156,6 +160,10 @@ class POIGrounder:
         Every home activity reuses one synthetic home anchor; other activities get
         a seeded sample of the activity-compatible POIs of their predicted dong. A day
         may start away from home or have no home stay at all (as some surveyed days do).
+
+        Work and school in one dong are one building, also after other activities in
+        between. Two such stays in a row are a trip between two places, so the second one
+        is in another building.
         """
         master_size = int(self.config["master_pool_size"])
         active_size = int(self.config["active_pool_size"])
@@ -183,6 +191,8 @@ class POIGrounder:
 
         layers: list[list[dict[str, Any]]] = []
         audit: list[dict[str, Any]] = []
+        places = [(kind, _location_key(stay["location"])) for kind, stay in zip(sequence, spatial)]
+        buildings: dict[tuple, dict[str, Any]] = {}
         for index, activity_type in enumerate(sequence):
             location = spatial[index]["location"]
             if location.get("scope") == "external":
@@ -218,6 +228,12 @@ class POIGrounder:
             active_order = list(range(len(master)))
             rng.shuffle(active_order)
             active = [master[position] for position in active_order[:active_size]]
+            if activity_type in FIXED_PLACES and places.count(places[index]) > 1:
+                building = buildings.setdefault(places[index], active[0])
+                if index and places[index - 1] == places[index] and layers[-1] == [building]:
+                    active = [place for place in active if place["poi_id"] != building["poi_id"]] or [building]
+                else:
+                    active = [building]
             layers.append(active)
             audit.append(
                 {

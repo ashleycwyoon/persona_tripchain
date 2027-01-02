@@ -4,7 +4,9 @@
 - Location and Trip mode: mean match over the LCS-matched activities (trips), so a sequence
   difference is counted once, by Activity. Home stays are left out of the location, as the home
   dong is in the input.
-- Feasibility: what the environment made of the day.
+  A very long walk takes a fixed amount off the trip mode.
+- Feasibility: what the environment made of the day, a score for Student1. For Student2 it is a
+  condition instead (can_be_carried_out), applied in scripts/prepare_policy_updates.py.
 
 With a GroupAverage (tripchain/group_average.py), as in training, Activity, Location and Trip
 mode are that score minus what the same answer scores on average against similar people.
@@ -208,13 +210,28 @@ def _leg_count(environment: dict[str, Any]) -> int:
     return max(0, len(sequence) - 1)
 
 
-def feasibility_reward(environment: dict[str, Any], config: dict[str, Any], student2: bool = False) -> float:
-    """bonus - infeasible_penalty (infeasible day) - time_per_minute x minutes past the day's end
-    - the penalty for the trip modes of a feasible day that could not be routed.
+def can_be_carried_out(environment: dict[str, Any]) -> bool | None:
+    """Whether the day ends in time and every trip can be made in its mode; None if not judged.
 
-    That last penalty is the share of the day's legs x `mode_share_penalty` for Student1, which
-    does not penalize long days, and their number x `student2_mode_per_violation` for Student2.
-    """
+    A mode that cannot be used at all (driving without a licence or where the car is not, no
+    route) fails the day. A very long walk does not: it is possible."""
+    if environment.get("status") == "outside_poi_coverage":
+        return None
+    return bool(environment.get("feasible")) and not int((environment.get("violations") or {}).get("mode_count", 0))
+
+
+def long_walk_penalty(environment: dict[str, Any], config: dict[str, Any]) -> float:
+    limit = config["rewards"]["long_walk"]
+    trips = (environment.get("final_trip_chain") or {}).get("trips") or []
+    walks = sum(
+        trip.get("traveler_mode") == "walk" and float(trip["travel_time_min"]) > float(limit["max_minutes"])
+        for trip in trips
+    )
+    return float(limit["penalty"]) * walks
+
+
+def feasibility_reward(environment: dict[str, Any], config: dict[str, Any]) -> float:
+    """Student1's score of what the environment made of the day (rewards.feasibility)."""
     if environment.get("status") == "outside_poi_coverage":
         # Not judged: no schedule exists to check. prepare_policy_updates.py leaves feasibility
         # out of any group containing such a rollout.
@@ -223,12 +240,10 @@ def feasibility_reward(environment: dict[str, Any], config: dict[str, Any], stud
     violations = environment.get("violations") or {}
     value = float(cfg["bonus"]) - float(cfg["time_per_minute"]) * float(violations.get("time_min", 0.0))
     if not environment.get("feasible"):
-        # No final day to count unroutable modes on: mode_count only says that the search met a
-        # car or bicycle constraint, also in modes Student2 did not choose.
+        # No final day to count impossible modes on: mode_count only says that the search met a
+        # car constraint, also in modes Student2 did not choose.
         return value - float(cfg["infeasible_penalty"])
     mode_count = int(violations.get("mode_count", 0))
-    if student2:
-        return value - float(cfg["student2_mode_per_violation"]) * mode_count
     return value - float(cfg["mode_share_penalty"]) * mode_count / max(1, _leg_count(environment), mode_count)
 
 
@@ -243,9 +258,8 @@ def score_rollout(
 
     group: takes the group average off activity, location and trip mode.
 
-    Student2's return is its own local reward (location, mode) plus the discounted
-    feasibility. Student1's return is the activity reward plus Student2's local reward one
-    step discounted and the feasibility two steps discounted.
+    Student2's return is its own reward (location, mode). Student1's return is the activity reward plus Student2's reward
+    one step discounted and the feasibility two steps discounted.
     """
     predicted_spatial = policy.get("location_dwell_by_activity") or []
     target_spatial = target.get("activities") or target.get("location_dwell_by_activity") or []
@@ -270,18 +284,23 @@ def score_rollout(
             policy.get("trip_modes") or [],
             target.get("trip_modes") or [],
             partial(group.mode, person) if group else None,
-        ),
+        )
+        - long_walk_penalty(environment, config),
         "feasibility": feasibility_reward(environment, config),
     }
     weights = {name: float(value) for name, value in config["rewards"]["weights"].items()}
     total = sum(weights[name] * value for name, value in components.items())
-    components["feasibility_student2"] = feasibility_reward(environment, config, student2=True)
     gamma = float(config["rewards"]["future_discount"])
     student2_local = sum(weights[name] * components[name] for name in ("location", "trip_mode"))
     returns = {
-        "student2": student2_local + gamma * weights["feasibility"] * components["feasibility_student2"],
+        "student2": student2_local,
         "student1": weights["activity"] * components["activity"]
         + gamma * student2_local
         + gamma**2 * weights["feasibility"] * components["feasibility"],
     }
-    return {"components": components, "weighted_total": total, "returns": returns}
+    return {
+        "components": components,
+        "weighted_total": total,
+        "returns": returns,
+        "can_be_carried_out": can_be_carried_out(environment),
+    }

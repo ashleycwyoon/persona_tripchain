@@ -96,12 +96,14 @@ rewards:
     trip_mode: 0.5
     feasibility: 1.5
   future_discount: 0.95
-  # bonus - infeasible_penalty (infeasible day) - time_per_minute x minutes past the day's end
-  # - the mode penalty, for the modes of a feasible day that could not be routed.
+  # A walk of more than max_minutes is possible but rare (99% of the surveyed walks are shorter):
+  # each one takes `penalty` off the trip mode score.
+  long_walk: {max_minutes: 90, penalty: 0.5}
+  # Student1: bonus - infeasible_penalty (infeasible day) - time_per_minute x minutes past the
+  # day's end - mode_share_penalty x the share of trips whose mode is impossible. Student2 has no
+  # such score: a day that cannot be carried out loses to one that can.
   feasibility:
     bonus: 1.0
     infeasible_penalty: 2.0
     time_per_minute: 0.01
-    # Student1: x the share of the day's legs. Student2: x the number of legs.
     mode_share_penalty: 1.0
-    student2_mode_per_violation: 0.5

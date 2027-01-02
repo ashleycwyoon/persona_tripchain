@@ -11,12 +11,15 @@ rollout's trace, with the settings in --config:
   mean over its Student2 samples.
 - Distribution rewards (tripchain/distribution_reward.py), P/Q - 1, added as they are.
 - Each Student's advantages are divided by one std pooled over all of its groups.
+- A day that cannot be carried out (tripchain/rewards.py can_be_carried_out) comes first for
+  Student2: when only some answers of a branch can, these get +1 and the others -1, whatever
+  their rewards; when none can, the branch is left out.
 
 Every value of a Student2 answer is trained with the advantage of its own variable
 (tripchain/token_credit.py), the rest of the answer with the whole answer's.
 
-A rollout outside the POI catalog has no realized schedule, so feasibility is dropped from
-every sample of its group. Groups smaller than --min-group-size are skipped and counted.
+A rollout outside the POI catalog has no realized schedule, so feasibility is not used in
+its group. Groups smaller than --min-group-size are skipped and counted.
 
 Writes <output-dir>/student1_updates.jsonl and student2_updates.jsonl for
 scripts/train_group_relative.py.
@@ -112,46 +115,51 @@ def pooled_advantages(groups: list[list[float]], offsets: list[list[float]]) -> 
     return [[value / scale for value in values] for values in totals], scale
 
 
-def neutral_returns(rows: list[dict], rewards_config: dict) -> list[tuple[float, float]]:
-    """(student1, student2) returns; without feasibility if any row is unjudged."""
-    returns = [(row["rewards"]["returns"]["student1"], row["rewards"]["returns"]["student2"]) for row in rows]
+def student1_returns(rows: list[dict], rewards_config: dict) -> list[float]:
+    """Student1 returns; without feasibility if any row is unjudged."""
+    returns = [row["rewards"]["returns"]["student1"] for row in rows]
     if not any(row.get("status") == UNJUDGED for row in rows):
         return returns
-    weight, gamma = float(rewards_config["weights"]["feasibility"]), float(rewards_config["future_discount"])
-    # Feasibility reaches Student2 once and Student1 twice discounted.
+    # Feasibility reaches Student1 two steps discounted.
+    weight = float(rewards_config["future_discount"]) ** 2 * float(rewards_config["weights"]["feasibility"])
+    return [value - weight * row["rewards"]["components"]["feasibility"] for row, value in zip(rows, returns)]
+
+
+def split_by_feasibility(groups: list[tuple[str, list[dict]]]) -> tuple[list, list, int]:
+    """Student2 groups to compare by reward, groups decided by feasibility, and the number left out."""
+    compared, decided, left_out = [], [], 0
+    for person, rows in groups:
+        passed = [row["rewards"]["can_be_carried_out"] for row in rows]
+        if None in passed or all(passed):
+            compared.append((person, rows))
+        elif any(passed):
+            decided.append((person, rows))
+        else:
+            left_out += 1
+    return compared, decided, left_out
+
+
+def student2_groups(people: People, min_group_size: int) -> list[tuple[str, list[dict]]]:
+    """(person, rows) of every branch with enough Student2 answers."""
     return [
-        (
-            student1 - gamma**2 * weight * row["rewards"]["components"]["feasibility"],
-            student2 - gamma * weight * row["rewards"]["components"]["feasibility_student2"],
-        )
-        for row, (student1, student2) in zip(rows, returns)
+        (person, rows) for person, branches in people.items() for rows in branches.values() if len(rows) >= min_group_size
     ]
 
 
 def variable_parts(rows: list[dict], rewards_config: dict) -> list[dict[str, float]]:
     """Student2's return of each row split by variable, centered in the group, plus its
-    distribution parts.
-
-    Each variable also gets the feasibility, which all of them produce together; as in
-    neutral_returns, it is left out of a group that has an unjudged rollout."""
-    weights, gamma = rewards_config["weights"], float(rewards_config["future_discount"])
-    judged = not any(row.get("status") == UNJUDGED for row in rows)
-    raw = []
-    for row in rows:
-        components = row["rewards"]["components"]
-        shared = gamma * float(weights["feasibility"]) * components["feasibility_student2"] if judged else 0.0
-        raw.append(
-            {
-                "depart": shared,
-                "dwell": shared,
-                "location": float(weights["location"]) * components["location"] + shared,
-                "mode": float(weights["trip_mode"]) * components["trip_mode"] + shared,
-            }
-        )
-    means = {name: sum(parts[name] for parts in raw) / len(raw) for name in VARIABLES}
+    distribution parts. The times have distribution rewards only."""
+    weights = rewards_config["weights"]
+    own = {
+        "location": centered([float(weights["location"]) * row["rewards"]["components"]["location"] for row in rows]),
+        "mode": centered([float(weights["trip_mode"]) * row["rewards"]["components"]["trip_mode"] for row in rows]),
+    }
     return [
-        {name: parts[name] - means[name] + row["rewards"]["distribution_parts"][name] for name in VARIABLES}
-        for row, parts in zip(rows, raw)
+        {
+            name: (own[name][index] if name in own else 0.0) + row["rewards"]["distribution_parts"][name]
+            for name in VARIABLES
+        }
+        for index, row in enumerate(rows)
     ]
 
 
@@ -343,19 +351,26 @@ def update_record(person_id: str, row: dict, student: str, value: float, advanta
     }
 
 
+def student2_record(person: str, row: dict, value: float, advantage: float, parts: dict[str, float]) -> dict:
+    spans = student2_spans(row["decision_trace"]["student2"]["output"])
+    credit = [[start, end, parts[name]] for name in VARIABLES for start, end in spans[name]]
+    return update_record(person, row, "student2", value, advantage, token_advantages=credit)
+
+
 def student2_records(people: People, rewards_config: dict, min_group_size: int) -> Iterator[dict]:
     """One record per Student2 answer, compared with the answers of its branch."""
-    groups = [
-        (person, rows) for person, branches in people.items() for rows in branches.values() if len(rows) >= min_group_size
-    ]
-    returns = [[student2 for _, student2 in neutral_returns(rows, rewards_config)] for _, rows in groups]
-    terms = [[sum(row["rewards"]["distribution_parts"].values()) for row in rows] for _, rows in groups]
+    compared, decided, _ = split_by_feasibility(student2_groups(people, min_group_size))
+    returns = [[row["rewards"]["returns"]["student2"] for row in rows] for _, rows in compared]
+    terms = [[sum(row["rewards"]["distribution_parts"].values()) for row in rows] for _, rows in compared]
     advantages, scale = pooled_advantages(returns, terms)
-    for (person, rows), values, offsets, group in zip(groups, returns, terms, advantages):
+    for (person, rows), values, offsets, group in zip(compared, returns, terms, advantages):
         for row, value, offset, advantage, part in zip(rows, values, offsets, group, variable_parts(rows, rewards_config)):
-            spans = student2_spans(row["decision_trace"]["student2"]["output"])
-            credit = [[start, end, part[name] / scale] for name in VARIABLES for start, end in spans[name]]
-            yield update_record(person, row, "student2", value + offset, advantage, token_advantages=credit)
+            yield student2_record(person, row, value + offset, advantage, {name: part[name] / scale for name in part})
+    for person, rows in decided:
+        for row in rows:
+            advantage = 1.0 if row["rewards"]["can_be_carried_out"] else -1.0
+            value = row["rewards"]["returns"]["student2"] + sum(row["rewards"]["distribution_parts"].values())
+            yield student2_record(person, row, value, advantage, dict.fromkeys(VARIABLES, advantage))
 
 
 def student1_records(people: People, rewards_config: dict, min_group_size: int) -> Iterator[dict]:
@@ -364,8 +379,8 @@ def student1_records(people: People, rewards_config: dict, min_group_size: int) 
     returns = []
     for _, branches in groups:
         # Neutralize over all of the person's rollouts, then average per branch.
-        values = iter(neutral_returns([row for rows in branches for row in rows], rewards_config))
-        returns.append([sum(next(values)[0] for _ in rows) / len(rows) for rows in branches])
+        values = iter(student1_returns([row for rows in branches for row in rows], rewards_config))
+        returns.append([sum(next(values) for _ in rows) / len(rows) for rows in branches])
     terms = [[rows[0]["rewards"]["distribution_student1"] for rows in branches] for _, branches in groups]
     advantages, _ = pooled_advantages(returns, terms)
     for (person, branches), values, offsets, group in zip(groups, returns, terms, advantages):
@@ -390,9 +405,14 @@ def main() -> None:
     counts: dict = add_distribution_rewards(rows, config, targets)
     counts["unjudged_rollouts"] = sum(row["status"] == UNJUDGED for row in rows)
     counts["skipped_student1_people"] = sum(len(branches) < args.min_group_size for branches in people.values())
-    counts["skipped_student2_branches"] = sum(
-        len(group) < args.min_group_size for branches in people.values() for group in branches.values()
-    )
+    groups = student2_groups(people, args.min_group_size)
+    compared, decided, left_out = split_by_feasibility(groups)
+    counts["student2_branches"] = {
+        "too_small": sum(len(branches) for branches in people.values()) - len(groups),
+        "compared_by_reward": len(compared),
+        "decided_by_feasibility": len(decided),
+        "left_out_none_feasible": left_out,
+    }
     output_dir = Path(args.output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     for name, records in (("student1", student1_records), ("student2", student2_records)):

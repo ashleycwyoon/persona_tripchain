@@ -58,8 +58,8 @@ REWARDS = {
             "infeasible_penalty": 2.0,
             "time_per_minute": 0.01,
             "mode_share_penalty": 1.0,
-            "student2_mode_per_violation": 0.5,
         },
+        "long_walk": {"max_minutes": 90, "penalty": 0.5},
     }
 }
 
@@ -610,6 +610,61 @@ def test_unrealizable_trip_mode_falls_back_and_counts_as_mode_violation():
     assert _violations(selected, stats)["mode_count"] == 1
 
 
+def test_a_bicycle_can_be_taken_away_from_home():
+    layers = [[poi("h")], [poi("w")], [poi("h")]]
+    config = optimizer_config(["walk", "bike", "bus", "subway", "car"])
+    config["optimization"].update(fallback_fastest=True)
+    selected, _ = optimize_chain(trip_mode_record(["bus", "bicycle"]), layers, FakeClient(), config)
+    assert [(edge["mode"], edge["mode_fallback"]) for edge in selected["edges"]] == [("bus", False), ("bicycle", False)]
+
+    # It does not replace another mode for a person who rides none that day.
+    class NoCar(FakeClient):
+        def routes(self, origin, destination, mode, departure_min):
+            return [] if mode in ("car", "subway") else super().routes(origin, destination, mode, departure_min)
+
+    selected, _ = optimize_chain(trip_mode_record(["bus", "subway"]), layers, NoCar(), config)
+    assert selected["edges"][1]["mode"] == "bus"
+
+
+def test_work_in_one_dong_is_one_building_except_for_two_stays_in_a_row():
+    import pandas as pd
+
+    from tripchain.poi import POIGrounder
+
+    grounder = POIGrounder.__new__(POIGrounder)
+    rows = [
+        {"poi_id": f"{dong}{i}", "longitude": 127.0, "latitude": 37.5, "administrative_dong_code": dong, "office": "yes"}
+        for dong in ("111", "112")
+        for i in range(20)
+    ]
+    frame = pd.DataFrame(rows)
+    grounder.by_dong = {dong: group.reset_index(drop=True) for dong, group in frame.groupby("administrative_dong_code")}
+    anything = {"osm": {"office": ["*"]}}
+    grounder.mapping = {"home": anything, "work": anything, "eat_out": anything}
+    grounder.lookup = {("a", "g"): "111", ("b", "g"): "112"}
+    grounder.config = {"master_pool_size": 20, "active_pool_size": 5, "seed": 1, "min_official_match_confidence": 0.8}
+
+    def pools(*stays):
+        record = {
+            "person_id": "p",
+            "activity_sequence": [kind for kind, _ in stays],
+            "location_dwell_by_activity": [
+                {"location": {"administrative_dong_name": dong, "gu": "g"}} for _, dong in stays
+            ],
+        }
+        return [[place["poi_id"] for place in layer] for layer in grounder.sample_layers(record)[0]]
+
+    _, work, lunch, back, _ = pools(("home", "a"), ("work", "b"), ("eat_out", "b"), ("work", "b"), ("home", "a"))
+    assert len(work) == 1 and work == back
+    assert len(lunch) == 5
+    # The next workplace in a row is another building; after lunch the first one again.
+    _, first, second, _, last = pools(("home", "a"), ("work", "b"), ("work", "b"), ("eat_out", "b"), ("work", "b"))
+    assert first == last and len(first) == 1 and first[0] not in second
+    # Another dong is another workplace, and a place visited once keeps its candidates.
+    _, here, there = pools(("home", "a"), ("work", "a"), ("work", "b"))
+    assert len(here) == len(there) == 5
+
+
 def test_a_bus_path_stands_for_a_missing_subway_path_and_fallbacks_are_the_quickest():
     class BusOnly(FakeClient):
         def routes(self, origin, destination, mode, departure_min):
@@ -746,7 +801,7 @@ def test_infeasible_days_lose_one_penalty_whatever_the_cause():
     config = {"rewards": {"feasibility": {**settings, "student2_mode_per_violation": 0.5}}}
 
     def score(feasible, **violations):
-        return feasibility_reward({"feasible": feasible, "violations": violations}, config, student2=True)
+        return feasibility_reward({"feasible": feasible, "violations": violations}, config)
 
     assert score(True) == 1.0
     assert score(False, time_min=60, route_count=1) == pytest.approx(-1.6)
@@ -1036,25 +1091,40 @@ def test_location_and_mode_score_the_matched_activities_only_and_leave_home_out(
     assert trip_mode_reward(["home"], ["home"], [], []) == 0.0
 
 
-def test_unroutable_modes_cost_student2_by_number_and_student1_by_share_of_the_day():
-    def returns(legs, fallbacks):
+def test_impossible_modes_cost_student1_their_share_and_fail_the_day_for_student2():
+    def rewards(legs, fallbacks=0, **environment):
         environment = {
             "status": "ok",
             "feasible": True,
             "final_trip_chain": {"trips": [{"mode_fallback": i < fallbacks} for i in range(legs)]},
             "violations": {"mode_count": fallbacks},
+            **environment,
         }
         target = {"activity_sequence": ["home"], "activities": [{"dwell_time_min": 1440}]}
-        return score_rollout({"activity_sequence": ["home"]}, target, environment, REWARDS)["returns"]
+        return score_rollout({"activity_sequence": ["home"]}, target, environment, REWARDS)
 
-    clean, one, two = (returns(4, n) for n in (0, 1, 2))
-    # The activity reward reaches Student1 only, feasibility Student2 once and Student1 twice discounted.
-    assert clean == pytest.approx({"student2": 0.95 * 1.5, "student1": 1.0 + 0.95**2 * 1.5})
-    assert clean["student2"] - one["student2"] == pytest.approx(0.95 * 1.5 * 0.5)
-    assert clean["student2"] - two["student2"] == pytest.approx(0.95 * 1.5 * 1.0)
-    assert clean["student1"] - one["student1"] == pytest.approx(0.95**2 * 1.5 * 0.25)
-    # The same rate on a longer day costs Student1 the same.
-    assert returns(8, 2)["student1"] == pytest.approx(one["student1"])
+    clean, one = rewards(4), rewards(4, 1)
+    # Feasibility reaches Student1 as a score, two steps discounted, and Student2 as a condition.
+    assert clean["returns"] == pytest.approx({"student2": 0.0, "student1": 1.0 + 0.95**2 * 1.5})
+    assert clean["returns"]["student1"] - one["returns"]["student1"] == pytest.approx(0.95**2 * 1.5 * 0.25)
+    assert one["returns"]["student2"] == 0.0
+    assert (clean["can_be_carried_out"], one["can_be_carried_out"]) == (True, False)
+    assert rewards(4, feasible=False)["can_be_carried_out"] is False
+    assert rewards(0, status="outside_poi_coverage", feasible=None)["can_be_carried_out"] is None
+
+
+def test_a_very_long_walk_is_possible_but_costs_mode_points():
+    def day(minutes):
+        trips = [{"traveler_mode": "walk", "travel_time_min": minutes}, {"traveler_mode": "bus", "travel_time_min": 200}]
+        environment = {"status": "ok", "feasible": True, "violations": {}, "final_trip_chain": {"trips": trips}}
+        sequence = ["home", "work", "home"]
+        target = {"activity_sequence": sequence, "activities": [{"dwell_time_min": 400}] * 3, "trip_modes": ["walk", "bus"]}
+        policy = {"activity_sequence": sequence, "trip_modes": ["walk", "bus"]}
+        return score_rollout(policy, target, environment, REWARDS)
+
+    assert day(90)["components"]["trip_mode"] == 1.0
+    assert day(91)["components"]["trip_mode"] == 0.5
+    assert day(91)["can_be_carried_out"] is True
 
 
 def test_share_ratio_is_zero_for_a_right_share_and_averages_zero_over_the_policy():
@@ -1237,25 +1307,21 @@ def test_a_never_surveyed_sequence_scores_zero(monkeypatch):
 
 
 def scored_people(rollouts):
-    """people of scripts/prepare_policy_updates.py from (branch, sample, status, returns, feasibility)."""
+    """people of scripts/prepare_policy_updates.py from (branch, sample, (student1, student2) returns, passes)."""
     branches = {}
-    for branch, sample, status, (student1, student2), feasibility in rollouts:
+    for branch, sample, (student1, student2), passes in rollouts:
         row = {
             "person_id": "p",
             "rollout_id": f"{branch}-{sample}",
-            "status": status,
+            "status": "outside_poi_coverage" if passes is None else "ok" if passes else "infeasible",
             "decision_trace": {
                 "student1": {"input": {"demographics": {}}, "output": {"activity_sequence": [branch]}},
                 "student2": {"input": {"activity_sequence": [branch]}, "output": {"reasoning2": sample}},
             },
             "rewards": {
-                "components": {
-                    "feasibility": feasibility,
-                    "feasibility_student2": feasibility,
-                    "location": 0.0,
-                    "trip_mode": 0.0,
-                },
+                "components": {"feasibility": {True: 1.0, False: -1.0, None: 0.0}[passes], "location": 0.0, "trip_mode": 0.0},
                 "returns": {"student1": student1, "student2": student2},
+                "can_be_carried_out": passes,
                 "distribution_student1": 0.0,
                 "distribution_parts": dict.fromkeys(("depart", "dwell", "location", "mode"), 0.0),
             },
@@ -1268,10 +1334,10 @@ def test_two_level_groups_compare_student2_within_one_student1_output():
     ppu = load_prepare_policy_updates()
     people = scored_people(
         [
-            ("A", "1", "ok", (1.0, 1.0), 1.0),
-            ("A", "2", "ok", (3.0, 3.0), 1.0),
-            ("B", "1", "ok", (0.0, 9.0), 1.0),
-            ("B", "2", "ok", (0.0, 9.5), 1.0),
+            ("A", "1", (1.0, 1.0), True),
+            ("A", "2", (3.0, 3.0), True),
+            ("B", "1", (0.0, 9.0), True),
+            ("B", "2", (0.0, 9.5), True),
         ]
     )
     rewards = REWARDS["rewards"]
@@ -1290,20 +1356,37 @@ def test_two_level_groups_compare_student2_within_one_student1_output():
     ]
 
 
-def test_outside_poi_coverage_rollouts_are_not_penalized_in_groups():
+def test_feasibility_comes_before_the_rewards_of_student2():
     ppu = load_prepare_policy_updates()
-    rewards = REWARDS["rewards"]
-    full = lambda local, feasibility: (local + 0.95**2 * 1.5 * feasibility, local + 0.95 * 1.5 * feasibility)
-    group = lambda rollouts: scored_people(rollouts)["p"]["A"]
+    people = scored_people(
+        [
+            # Both can be carried out: the rewards decide.
+            ("A", "1", (0.0, 1.0), True),
+            ("A", "2", (0.0, 3.0), True),
+            # Only one can: it wins, whatever its reward.
+            ("B", "1", (0.0, 0.0), True),
+            ("B", "2", (0.0, 50.0), False),
+            # None can: left out.
+            ("C", "1", (0.0, 1.0), False),
+            ("C", "2", (0.0, 2.0), False),
+            # A day outside Seoul is not judged, so the rewards decide.
+            ("D", "1", (0.0, 1.0), None),
+            ("D", "2", (0.0, 3.0), False),
+        ]
+    )
+    records = {row["rollout_id"]: row["group_advantage"] for row in ppu.student2_records(people, REWARDS["rewards"], 2)}
+    assert records == pytest.approx({"A-1": -1.0, "A-2": 1.0, "B-1": 1.0, "B-2": -1.0, "D-1": -1.0, "D-2": 1.0})
 
-    # A group with an unjudged sample is compared on its local terms only: the outside
-    # sample with the better location wins, and it cannot escape an infeasible sibling.
-    judged = [("A", "1", "ok", full(1.0, 1.0), 1.0), ("A", "2", "infeasible", full(1.0, -1.0), -1.0)]
-    outside = ("A", "3", "outside_poi_coverage", full(2.0, 0.0), 0.0)
-    returns = ppu.neutral_returns(group([*judged, outside]), rewards)
-    assert [value for pair in returns for value in pair] == pytest.approx([1.0, 1.0, 1.0, 1.0, 2.0, 2.0])
-    # Without an unjudged sample, the full returns are kept.
-    assert ppu.neutral_returns(group(judged), rewards) == [full(1.0, 1.0), full(1.0, -1.0)]
+
+def test_student1_returns_leave_feasibility_out_of_a_group_with_an_unjudged_day():
+    ppu = load_prepare_policy_updates()
+    full = lambda local, feasibility: (local + 0.95**2 * 1.5 * feasibility, 0.0)
+    group = lambda rollouts: scored_people(rollouts)["p"]["A"]
+    judged = [("A", "1", full(1.0, 1.0), True), ("A", "2", full(1.0, -1.0), False)]
+    # The outside sample with the better reward wins, and it cannot escape an infeasible sibling.
+    returns = ppu.student1_returns(group([*judged, ("A", "3", full(2.0, 0.0), None)]), REWARDS["rewards"])
+    assert returns == pytest.approx([1.0, 1.0, 2.0])
+    assert ppu.student1_returns(group(judged), REWARDS["rewards"]) == [full(1.0, 1.0)[0], full(1.0, -1.0)[0]]
 
 
 def test_distribution_weights_give_every_term_one_spread_and_the_individual_reward_its_share(tmp_path):

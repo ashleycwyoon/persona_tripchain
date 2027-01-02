@@ -77,16 +77,16 @@ def main() -> None:
     term = lambda row, name: row["rewards"]["components"][f"distribution_{name}"]
     individual: dict[str, list[float]] = {"student1": [], "student2": []}
     terms = {"student1": {ppu.STUDENT1_TERM: []}, "student2": {name: [] for name in ppu.TERM_VARIABLE}}
+    # Student2 groups that feasibility decides do not use the rewards.
+    for _, group in ppu.split_by_feasibility(ppu.student2_groups(people, args.min_group_size))[0]:
+        individual["student2"] += ppu.centered([row["rewards"]["returns"]["student2"] for row in group])
+        for name, values in terms["student2"].items():
+            values += [term(row, name) for row in group]
     for branches in people.values():
         groups = list(branches.values())
-        for group in groups:
-            if len(group) >= args.min_group_size:
-                individual["student2"] += ppu.centered([s2 for _, s2 in ppu.neutral_returns(group, rewards)])
-                for name, values in terms["student2"].items():
-                    values += [term(row, name) for row in group]
         if len(groups) >= args.min_group_size:
-            values = iter(ppu.neutral_returns([row for group in groups for row in group], rewards))
-            individual["student1"] += ppu.centered([sum(next(values)[0] for _ in g) / len(g) for g in groups])
+            values = iter(ppu.student1_returns([row for group in groups for row in group], rewards))
+            individual["student1"] += ppu.centered([sum(next(values) for _ in g) / len(g) for g in groups])
             terms["student1"][ppu.STUDENT1_TERM] += [term(group[0], ppu.STUDENT1_TERM) for group in groups]
     result = {
         student: share_weights(individual[student], terms[student], share)

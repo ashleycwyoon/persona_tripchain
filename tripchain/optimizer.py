@@ -60,7 +60,7 @@ def _road_roles(record: dict[str, Any], state: "State", origin_id: str) -> list[
 
 @dataclass
 class State:
-    """A partial day: visited POIs, scheduled activities, legs and where the vehicles are."""
+    """A partial day: visited POIs, scheduled activities, legs and where the car is."""
 
     nodes: list[dict[str, Any]]
     edges: list[dict[str, Any]] = field(default_factory=list)
@@ -72,7 +72,6 @@ class State:
     waiting_min: float = 0.0
     preference_penalty: float = 0.0
     car_poi_id: str | None = None
-    bicycle_poi_id: str | None = None
 
     @property
     def selection_cost(self) -> float:
@@ -114,8 +113,6 @@ def _expand_route(
     )
     if traveler_mode == "car_driver":
         value.car_poi_id = destination["poi_id"]
-    if traveler_mode == "bicycle":
-        value.bicycle_poi_id = destination["poi_id"]
     return value
 
 
@@ -123,7 +120,6 @@ def _signature(state: State, bucket_min: int) -> tuple[Any, ...]:
     return (
         state.nodes[-1]["poi_id"],
         state.car_poi_id,
-        state.bicycle_poi_id,
         int(state.arrival_min // max(1, bucket_min)),
         state.edges[-1]["mode"] if state.edges else None,
     )
@@ -177,8 +173,8 @@ def optimize_chain(
     """Select one hard-feasible realization of the day, or None, plus search statistics.
 
     layers[i] is the candidate POI pool of activity i. A chain is feasible when
-    every leg is routable under the vehicle-continuity rules and the day ends
-    within `scheduling.day_minutes`.
+    every leg is routable and the day ends within `scheduling.day_minutes`. The car is
+    where it was last parked; a bicycle can be taken anywhere (Seoul has public ones).
     """
     scheduling = config["scheduling"]
     optimization = config["optimization"]
@@ -191,11 +187,12 @@ def optimize_chain(
     # at work).
     final_home_residual = bool(scheduling.get("final_home_residual", False))
     ranks = _mode_ranks(record)
-    bicycle_available = "bicycle" in ranks or "personal_mobility" in ranks
+    # A bicycle replaces another mode only for a person who rides one that day.
+    rides = "bicycle" in ranks or "personal_mobility" in ranks
     # Student2's main mode per trip (trip i: activity i -> i+1). A leg is routed
-    # in that mode; only when it cannot be (no route, or the car/bicycle is not
-    # at the origin) does the leg fall back to the preference-ranked search, at
-    # a penalty and reported as a mode violation.
+    # in that mode; only when it cannot be (no route, or the car is not at the origin) does
+    # the leg fall back to the preference-ranked search, at a penalty and reported as a
+    # mode violation.
     trip_modes = record.get("trip_modes")
     fallback_penalty = float(optimization.get("mode_fallback_penalty", 2.0))
     modes = list(graphhopper["modes"])
@@ -220,7 +217,6 @@ def optimize_chain(
         State(
             nodes=[node],
             car_poi_id=node["poi_id"] if can_drive(record.get("demographics") or {}) else None,
-            bicycle_poi_id=node["poi_id"] if bicycle_available else None,
         )
         for node in layers[0]
     ]
@@ -270,8 +266,7 @@ def optimize_chain(
                 """Append realizations of one leg; returns (states added, any route found)."""
                 added, found = 0, False
                 for routing_mode in routing_modes:
-                    if routing_mode == "bike" and scheduled.bicycle_poi_id != origin["poi_id"]:
-                        stats["mode_constraint_rejections"] += 1
+                    if routing_mode == "bike" and not rides:
                         continue
                     cache_key = (index, origin["poi_id"], destination["poi_id"], routing_mode)
                     routes = leg_route_cache.get(cache_key) if use_leg_route_cache else None

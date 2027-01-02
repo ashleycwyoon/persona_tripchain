@@ -3,7 +3,7 @@
 Every value of Student2's answer is trained with the advantage of its own variable instead of
 the advantage of the whole answer: the first departure with the departure terms, the other
 dwells with the dwell terms, the locations with the location terms, the trip modes with the
-mode terms, each plus the feasibility they produce together. reasoning2 and the JSON keys keep
+mode terms. In a group that feasibility decides, all of them share that result. reasoning2 and the JSON keys keep
 the whole answer's advantage. scripts/prepare_policy_updates.py writes the character spans and
 scripts/train_group_relative.py maps them to tokens.
 """
