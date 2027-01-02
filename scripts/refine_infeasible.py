@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Refine infeasible rollouts with the bounded iterative refinement of tripchain/refinement.py.
+"""Refine the rollouts that cannot be carried out with the bounded iterative refinement of tripchain/refinement.py.
 
 Lv.1 redraws the POIs, Lv.2 regenerates Student2, Lv.3 regenerates Student1 and
 then Student2, up to --level3-attempts times. Refinement is inference-only: it is not part of the rewards or
-of GRPO training. Rows that are already feasible, or outside the POI catalog,
-are copied unchanged.
+of GRPO training. That is an infeasible day, or one with a trip whose mode cannot be
+used (the car is elsewhere, no licence, no route). Other rows are copied unchanged.
 
 People are independent, so `--workers N` splits the infeasible rows across N
 worker processes (spread over `--gpus`); each worker loads its own Student pair
@@ -102,6 +102,12 @@ def read_rows(path: Path) -> list[dict]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
+def needs_refinement(row: dict) -> bool:
+    from tripchain.rewards import can_be_carried_out
+
+    return row.get("status") in ("ok", "infeasible") and can_be_carried_out(row["decision_trace"]["environment"]) is False
+
+
 def shard_path(output: Path, index: int, count: int) -> Path:
     return output.with_name(f"{output.stem}.refine-shard{index}-of-{count}{output.suffix}")
 
@@ -117,7 +123,7 @@ def run_worker(args, rows: list[dict]) -> None:
     if args.student2_adapter:
         cfg["paths"]["student2_adapter"] = args.student2_adapter
     targets = rows_by_id(cfg["paths"]["ground_truth_reference"])
-    pending = [row for row in rows if row.get("status") == "infeasible"]
+    pending = [row for row in rows if needs_refinement(row)]
     pending = [row for index, row in enumerate(pending) if index % args.num_shards == args.shard_index]
     output = Path(args.worker_output)
     done = {str(row["person_id"]) for row in read_rows(output)}
@@ -165,8 +171,8 @@ def main() -> None:
         run_worker(args, rows)
         return
 
-    infeasible_count = sum(1 for row in rows if row.get("status") == "infeasible")
-    print(f"Total rows: {len(rows)}, Infeasible to refine: {infeasible_count}")
+    infeasible_count = sum(needs_refinement(row) for row in rows)
+    print(f"Total rows: {len(rows)}, to refine: {infeasible_count}")
     workers = max(1, min(args.workers, infeasible_count))
     gpus = [value.strip() for value in (args.gpus or str(args.gpu)).split(",") if value.strip()]
     shards = [shard_path(output_path, index, workers) for index in range(workers)]
@@ -232,11 +238,11 @@ def main() -> None:
     recovered = 0
     with output_path.open("w", encoding="utf-8") as handle:
         for row in rows:
-            if row.get("status") == "infeasible":
+            if needs_refinement(row):
                 row = refined.get(str(row["person_id"]), {**row, "refine_error": "not refined"})
-                recovered += row.get("status") == "ok"
+                recovered += not needs_refinement(row)
             handle.write(json.dumps(row, ensure_ascii=False) + "\n")
-    print(f"Refinement done: {recovered}/{infeasible_count} recovered to OK. Output written to {output_path}")
+    print(f"Refinement done: {recovered}/{infeasible_count} can now be carried out. Output written to {output_path}")
 
 
 if __name__ == "__main__":

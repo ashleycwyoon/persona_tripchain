@@ -1387,6 +1387,41 @@ def test_refinement_writes_the_day_again_up_to_five_times(monkeypatch, works_at,
     assert result["status"] == ("ok" if works_at == 3 else "infeasible")
 
 
+@pytest.mark.parametrize(("fixed_at", "mode_count", "tries"), [(1, 0, 4), (99, 1, 8)])
+def test_refinement_also_replaces_days_with_an_impossible_mode(monkeypatch, fixed_at, mode_count, tries):
+    import sys
+
+    from tripchain import refinement
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+    from refine_infeasible import needs_refinement
+
+    class Environment:
+        def __init__(self, config):
+            pass
+
+        def evaluate(self, record):
+            return {"feasible": True, "status": "ok", "violations": {"mode_count": int(record["version"] < fixed_at)}}
+
+    monkeypatch.setattr(refinement, "TripChainEnvironment", Environment)
+    result = refinement.refine_inference(
+        {"version": 0},
+        {"poi_sampling": {"seed": 1}},
+        regenerate_student2=lambda record, environment: record,
+        regenerate_student1=lambda record, environment: {"version": record["version"] + 1},
+    )
+    assert len(result["repair_history"]) == tries
+    # Without a better day the first one is kept, with its violation.
+    assert result["status"] == "ok" and result["environment"]["violations"]["mode_count"] == mode_count
+    assert result["record"]["version"] == (1 if mode_count == 0 else 0)
+
+    row = lambda row_status, **environment: {"status": row_status, "decision_trace": {"environment": environment}}
+    assert needs_refinement(row("ok", feasible=True, violations={"mode_count": 1}))
+    assert needs_refinement(row("infeasible", feasible=False))
+    assert not needs_refinement(row("ok", feasible=True, violations={"mode_count": 0}))
+    assert not needs_refinement(row("outside_poi_coverage", status="outside_poi_coverage", feasible=None))
+
+
 def test_the_trip_mode_gets_the_spread_of_the_location():
     import sys
 

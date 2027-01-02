@@ -1,4 +1,5 @@
-"""Inference-only iterative refinement of infeasible days (Lv.1 POI, Lv.2 Student2, Lv.3 Student1)."""
+"""Inference-only iterative refinement of the days that cannot be carried out: infeasible ones and
+those with a trip whose mode cannot be used (Lv.1 POI, Lv.2 Student2, Lv.3 Student1)."""
 
 from __future__ import annotations
 
@@ -6,7 +7,7 @@ import copy
 from typing import Any, Callable
 
 from .environment import TripChainEnvironment
-from .rewards import NO_HOME
+from .rewards import NO_HOME, can_be_carried_out
 
 
 # (record, environment result) -> record with that Student's output regenerated.
@@ -41,10 +42,14 @@ def refine_inference(
     regenerate the activity/persona decision and then requires Student2 again, up to
     level3_attempts times. A home dong without a home in the building catalog stops the
     loop: every new day starts from the same home.
+
+    A day with an impossible mode stays usable: when no attempt does better, the first such
+    day is returned, with the mode the environment replaced and its violation.
     The callbacks make policy inference replaceable without coupling the
     non-learning environment to a particular LLM runtime.
     """
     history: list[dict[str, Any]] = []
+    usable: list[dict[str, Any]] = []
 
     def evaluate(record: dict[str, Any], level: str, attempt: int, seed_offset: int = 0):
         cfg = copy.deepcopy(config)
@@ -56,6 +61,7 @@ def refine_inference(
                 "attempt": attempt,
                 "poi_seed": cfg["poi_sampling"]["seed"],
                 "feasible": result.get("feasible", False),
+                "impossible_modes": (result.get("violations") or {}).get("mode_count", 0),
                 "failure_reason": result.get("failure_reason"),
             }
         )
@@ -63,7 +69,10 @@ def refine_inference(
 
     def done(record, result):
         if result.get("feasible"):
-            return {"status": "ok", "record": record, "environment": result, "repair_history": history}
+            day = {"status": "ok", "record": record, "environment": result, "repair_history": history}
+            if can_be_carried_out(result):
+                return day
+            usable.append(day)
         if result.get("status") == "outside_poi_coverage":
             # Not a constraint violation; repair would only push it into Seoul.
             return {
@@ -102,4 +111,6 @@ def refine_inference(
             if finished := done(record, result):
                 return finished
 
+    if usable:
+        return usable[0]
     return {"status": "infeasible", "record": record, "environment": result, "repair_history": history}
