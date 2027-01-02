@@ -1,11 +1,10 @@
-# Validation (scripts/run_v3_group.sh): validation split of processed_v3 with the processed_v2ctx demographics,
-# the v3 SFT adapters and calibrated simulator travel times.
+# Validation split of processed_v4 (scripts/run_v4.sh): inference, simulator and reward settings.
 paths:
   # Files under ${DATA_HOME}/tripchain_1015 are written by the upstream preprocessing (see README).
   test_demographics: ${DATA_ROOT}/processed_v4/validation/demographics_with_residence.jsonl
   location_whitelist: ${DATA_HOME}/tripchain_1015/processed/ktdb_location_whitelist.json
-  student1_adapter: ${OUTPUT_ROOT}/runs/student1_v3_sft/final
-  student2_adapter: ${OUTPUT_ROOT}/runs/student2_v3dep_sft/final
+  student1_adapter: ${OUTPUT_ROOT}/runs/student1_v4_sft/final
+  student2_adapter: ${OUTPUT_ROOT}/runs/student2_v4_sft/final
   model_cache: ${HF_HUB_CACHE}
   ground_truth_reference: ${DATA_ROOT}/processed_v4/validation/ground_truth_tripmode.jsonl
   location_lookup_source: ${DATA_HOME}/tripchain_1015/processed/train/location_dwell_mode_preference.jsonl
@@ -28,7 +27,7 @@ inference:
   # Must match how the Student adapters were trained (tripchain/common.py OUTPUT_ORDERS).
   output_order: reason_first_tripmode
   # Student2 gives the first departure as a clock time and no time for the last stay
-  # (tripchain/stay_times.py; adapter trained by configs/student2_v3dep_sft.yaml).
+  # (tripchain/stay_times.py; adapter trained by configs/student2_v4_sft.yaml).
   student2_time_format: depart
   # Student2 validation failure: resample the unchanged prompt at `temperature`.
   student2_resample_attempts: 4

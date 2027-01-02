@@ -53,10 +53,14 @@ def location_key(location: dict) -> tuple[str, str, str]:
 
 DWELL_BIN_MIN, DWELL_BINS = 60, 12  # hours, last bin = 12h or more
 TRAVEL_BIN_MIN, TRAVEL_BINS = 10, 12  # 10-minute bins, last = 2h or more
+SURVEY_STEP_MIN = 5  # the survey gives times in steps of five minutes
 
 
 def binned(minutes: float, width: int, last: int) -> int:
-    return min(max(int(minutes // width), 0), last)
+    """Bin of a time rounded to the survey's step: the survey has 10 minutes on a bin edge, so a
+    simulated 9.9 would fall into another bin than the same trip in the survey."""
+    rounded = SURVEY_STEP_MIN * round(minutes / SURVEY_STEP_MIN)
+    return min(max(int(rounded // width), 0), last)
 
 
 def timing_values(activities: list[dict], travel_times: list[float]) -> dict[str, list]:

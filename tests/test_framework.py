@@ -776,19 +776,40 @@ def test_student1_rejects_unknown_activity_types():
     validate_student1({**value, "activity_sequence": ["home", "work", "home"]})
 
 
-def test_teacher_label_must_agree_with_household_size():
-    import importlib.util
+def test_teacher_texts_must_not_give_the_answers_away():
+    from tripchain import teacher
 
-    spec = importlib.util.spec_from_file_location("teacher_ctx", Path(__file__).parents[1] / "scripts" / "teacher_ctx.py")
-    teacher_ctx = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(teacher_ctx)
-    check = teacher_ctx.context_violation
+    facts = {"age": 44, "gender": "male", "occupation": "office_worker", "household": {"members": 3}}
+    place = lambda dong, gu: {"sido": "Seoul", "administrative_dong_name": dong, "gu": gu}
+    day = {
+        "activities": [
+            {"activity_type": "home", "location": place("Hapjeong-dong", "Mapo-gu"), "start_time_min": 0, "dwell_time_min": 300},
+            {"activity_type": "work", "location": place("Yeoksam 1-dong", "Gangnam-gu"), "start_time_min": 340, "dwell_time_min": 540},
+        ],
+        "trip_modes": ["subway"],
+    }
 
-    assert check({"household": {"members": 2}}, ["She lives alone in an officetel."])
-    assert check({"household": {"members": 2}}, ["She lives with her husband."]) is None
-    assert check({"household": {"members": 1}}, ["Living alone in a villa."]) is None
-    assert check({"household": {"members": 3}}, ["He works alone and commutes by subway."]) is None
-    assert check({}, ["Living alone in a villa."]) is None
+    def bad(name, text, demographics=facts):
+        return bool(teacher.text_problems(name, text, demographics, day))
+
+    # Call 1 has not seen the places, times and modes, and must not invent them.
+    for text in ("He works in Gangnam-gu.", "He walks a lot.", "A long commute tires him.", "He works nine hours.", "He is up at 6 AM."):
+        assert bad("persona", text) and bad("reasoning1", text)
+    assert not bad("persona", "He is driven and worries about his daughter.")
+    # Call 2 may speak of the modes of the day, but not of others, nor write the answer down.
+    assert not bad("reasoning2", "The subway spares him the traffic on the way to another district.")
+    for text in ("He drives to work.", "He goes to Yeoksam 1-dong.", "He leaves at 08:00.", "He stays 540 minutes."):
+        assert bad("reasoning2", text)
+    # A known household must not be contradicted; an unanswered one may be anything.
+    assert bad("family_persona", "He lives alone.")
+    assert not bad("family_persona", "He lives alone.", {"age": 44})
+    # The first prompt shows neither places nor modes, the second both.
+    first = teacher.call1_prompt(facts, ["home", "work"])
+    assert "Gangnam" not in first and "subway" not in first
+    labels = dict.fromkeys(teacher.PERSONA_TEXTS, "x") | {"hobbies_and_interests_list": ["y"], "reasoning1": "z"}
+    second = teacher.call2_prompt(facts, labels, day)
+    assert "by subway to work in Yeoksam 1-dong, Gangnam-gu" in second and "leaves at 08:00" in second
+    assert teacher.drop_sentences({"persona": "He is calm. He walks a lot."}, facts, day) == {"persona": "He is calm."}
 
 
 def test_weighted_overlap_ranks_a_swapped_day_above_a_missing_activity():
@@ -1488,3 +1509,49 @@ def test_only_answers_that_cannot_be_true_are_left_out():
     # A place outside Seoul has no distance to check.
     assert reason("walk", 1, None) is None
     assert reason("walk", 30, 1.0, age=12) == "work at age 12"
+
+
+def test_simulated_times_fall_into_the_bin_of_the_surveyed_time_they_stand_for():
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+    from evaluate_population import binned
+
+    assert binned(9.9, 10, 12) == binned(10, 10, 12) == 1
+    assert binned(479.999, 60, 12) == binned(480, 60, 12) == 8
+    assert binned(7, 10, 12) == 0 and binned(500, 10, 12) == 12
+
+
+def test_a_copied_day_comes_from_the_most_similar_group_and_starts_at_the_own_home():
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+    from copy_similar_person import ATTRIBUTES, Donors, copied_rows
+
+    person = lambda **extra: {"occupation": "student", "age": 20, "gender": "male", "can_drive": "no", **extra}
+    train = {str(i): (person(household={"members": 3}), {}) for i in range(10)}
+    train |= {str(i): (person(household={"members": 2}), {}) for i in range(10, 13)}
+    train |= {"99": (person(occupation="manager"), {})}
+    donors = Donors(train, min_donors=5)
+    assert donors.similar(person(household={"members": 3})) == ([str(i) for i in range(10)], len(ATTRIBUTES))
+    # Too few people in households of two: the household size and what follows it no longer count.
+    group, shared = donors.similar(person(household={"members": 2}))
+    assert len(group) == 13 and shared == [name for name, _ in ATTRIBUTES].index("household size")
+    assert len(donors.similar(person(occupation="nobody"))[0]) == 14
+
+    place = lambda dong: {"sido": "Seoul", "administrative_dong_name": dong, "gu": "g"}
+    stays = [("home", "a", 0, 300), ("work", "b", 330, 500), ("home", "a", 860, 580)]
+    day = {
+        "activity_sequence": ["home", "work", "home"],
+        "activities": [
+            {"activity_type": kind, "location": place(dong), "start_time_min": start, "dwell_time_min": stay}
+            for kind, dong, start, stay in stays
+        ],
+        "trip_modes": ["bus", "walk"],
+    }
+    facts = person(residence={"sido": "Seoul", "sigungu": "h", "administrative_dong_name": "mine"})
+    _, student2, rollout = copied_rows("7", facts, day)
+    dongs = [stay["location"]["administrative_dong_name"] for stay in student2["location_dwell_by_activity"]]
+    assert dongs == ["mine", "b", "mine"]
+    trips = rollout["decision_trace"]["environment"]["final_trip_chain"]["trips"]
+    assert [trip["travel_time_min"] for trip in trips] == [30, 30]

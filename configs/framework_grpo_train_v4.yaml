@@ -1,12 +1,12 @@
-# GRPO rollouts and rewards on the train split, for both Students (scripts/run_v3_group.sh).
+# GRPO rollouts and rewards on the train split, for both Students (scripts/run_v4.sh).
 paths:
-  # Train split only; validation uses configs/framework_v3dep_validation.yaml.
+  # Train split only; validation uses configs/framework_validation_v4.yaml.
   # test_demographics is the generic Student1 input key read by tripchain/inference.py.
   # Files under ${DATA_HOME}/tripchain_1015 are written by the upstream preprocessing (see README).
   test_demographics: ${DATA_ROOT}/processed_v4/train/demographics_with_residence.jsonl
   location_whitelist: ${DATA_HOME}/tripchain_1015/processed/ktdb_location_whitelist.json
-  student1_adapter: ${OUTPUT_ROOT}/runs/student1_v3_sft/final
-  student2_adapter: ${OUTPUT_ROOT}/runs/student2_v3dep_sft/final
+  student1_adapter: ${OUTPUT_ROOT}/runs/student1_v4_sft/final
+  student2_adapter: ${OUTPUT_ROOT}/runs/student2_v4_sft/final
   model_cache: ${HF_HUB_CACHE}
   ground_truth_reference: ${DATA_ROOT}/processed_v4/train/ground_truth_tripmode.jsonl
   location_lookup_source: ${DATA_HOME}/tripchain_1015/processed/train/location_dwell_mode_preference.jsonl
@@ -21,7 +21,7 @@ inference:
   batch_size: 1
   student1_max_new_tokens: 800
   student2_max_new_tokens: 1200
-  # Train candidates, as the validation (configs/framework_v3dep_validation.yaml), at 0.7.
+  # Train candidates, as the validation (configs/framework_validation_v4.yaml), at 0.7.
   temperature: 0.7
   top_p: 0.9
   max_retries: 2

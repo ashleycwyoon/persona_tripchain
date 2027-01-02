@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Train candidates, GRPO and validation of both Students with the rewards of
-# configs/framework_grpo_train_v3group.yaml.
+# configs/framework_grpo_train_v4.yaml.
 # Steps: train candidates (2 Student1 seeds x 2 Student2 samples) -> distribution weights measured
 # on them (scripts/measure_distribution_weights.py) -> GRPO of both Students from the SFT adapters
 # -> validation.
-# Every step leaves v3/$NAME/state/<name>.done; re-running skips finished steps.
-# Usage: [NAME=group] bash scripts/run_v3_group.sh
+# Every step leaves v4/$NAME/state/<name>.done; re-running skips finished steps.
+# Usage: [NAME=group] bash scripts/run_v4.sh
 # Needs GPUs 0 and 1 and GraphHopper. Environment: PYTHON, DATA_HOME, OUTPUT_HOME, HF_HUB_CACHE.
 set -uo pipefail
 
@@ -14,12 +14,12 @@ main() {
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 PY="${PYTHON:-python}"; NAME="${NAME:-group}"
 RUNS="${OUTPUT_HOME:-$HOME/outputs}/tripchain_1030"; DATA="${DATA_HOME:-$HOME/data}/tripchain_1030"
-V3="$RUNS/v3"; OUT="$V3/$NAME"; CANDS="$OUT/grpo_train"; D="$OUT/new_s1_new_s2"
-BASE_CFG=configs/framework_grpo_train_v3group.yaml; TRAIN_CFG="$OUT/train_config.yaml"; CFG=configs/framework_v3dep_validation.yaml
+V4="$RUNS/v4"; OUT="$V4/$NAME"; CANDS="$OUT/grpo_train"; D="$OUT/new_s1_new_s2"
+BASE_CFG=configs/framework_grpo_train_v4.yaml; TRAIN_CFG="$OUT/train_config.yaml"; CFG=configs/framework_validation_v4.yaml
 GT=$DATA/processed_v4/validation/ground_truth_tripmode.jsonl
 N=$(wc -l < "$GT"); N_TRAIN=$(wc -l < "$DATA/processed_v4/train/ground_truth_tripmode.jsonl")
-SFT1="$RUNS/runs/student1_v3_sft/final"; SFT2="$RUNS/runs/student2_v3dep_sft/final"
-A1="$OUT/grpo/student1/final"; A2="$OUT/grpo/student2/final"; LOCK="$V3/.rollout.lock"
+SFT1="$RUNS/runs/student1_v4_sft/final"; SFT2="$RUNS/runs/student2_v4_sft/final"
+A1="$OUT/grpo/student1/final"; A2="$OUT/grpo/student2/final"; LOCK="$V4/.rollout.lock"
 export INFERENCE_CPU_THREADS="${INFERENCE_CPU_THREADS:-4}" PYTHONUNBUFFERED=1
 for adapter in "$SFT1" "$SFT2"; do
   [ -e "$adapter/adapter_model.safetensors" ] || { echo "no SFT adapter: $adapter"; exit 2; }
@@ -57,7 +57,7 @@ grpo() {  # student gpu sft-adapter
     --reference-penalty 0.02 --save-steps 0 --batch-size 2 --grad-accum 16 \
   && rm -f "$OUT/grpo/$1"/checkpoint-*/optimizer.pt
 }
-echo "v3 $NAME -> $OUT ($(date))"
+echo "v4 $NAME -> $OUT ($(date))"
 
 # 1. Train candidates: four lanes, two per GPU.
 lane 0 42 1 & P1=$!; lane 0 42 2 & P2=$!; lane 1 43 1 & P3=$!; lane 1 43 2 & P4=$!
@@ -79,12 +79,12 @@ step val_s1 infer student1 "$CFG" 0,1 "$N" 42 "$D/student1.jsonl" --adapter "$A1
 step val_s2 infer student2 "$CFG" 0,1 "$N" 42 "$D/student2.jsonl" --student1-input "$D/student1.jsonl" --adapter "$A2" || return 1
 step val_repair $PY scripts/repair_student2_failures.py --config "$CFG" --student1 "$D/student1.jsonl" \
   --student2 "$D/student2.jsonl" --student1-adapter "$A1" --student2-adapter "$A2" --seed 42 --gpu 0 || return 1
-step val_roll roll "$CFG" "$D/student1.jsonl" "$D/student2.jsonl" "$D/rollouts_initial.jsonl" "$N" "post_rl_v3_$NAME" || return 1
+step val_roll roll "$CFG" "$D/student1.jsonl" "$D/student2.jsonl" "$D/rollouts_initial.jsonl" "$N" "post_rl_v4_$NAME" || return 1
 step val_refine flock "$LOCK" $PY scripts/refine_infeasible.py --config "$CFG" \
   --input "$D/rollouts_initial.jsonl" --output "$D/rollouts.jsonl" --student1-adapter "$A1" --student2-adapter "$A2" \
   --level1-attempts 1 --workers 4 --gpus 0,1 || return 1
 step val_eval $PY scripts/evaluate_population.py --ground-truth "$GT" --student1 "$D/student1.jsonl" \
   --student2 "$D/student2.jsonl" --rollouts "$D/rollouts.jsonl" --output-dir "$OUT/analysis/new_s1_new_s2" --limit "$N" || return 1
-echo "v3 $NAME finished ($(date))"
+echo "v4 $NAME finished ($(date))"
 }
 main "$@"; exit $?

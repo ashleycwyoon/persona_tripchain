@@ -102,7 +102,7 @@ def impossible_answer(day: dict, age: int, distance) -> str | None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--config", default="configs/framework_grpo_train_v3group.yaml", help="for the POI catalog")
+    parser.add_argument("--config", default="configs/framework_grpo_train_v4.yaml", help="for the POI catalog")
     parser.add_argument("--out", type=Path, default=DATA_ROOT / "processed_v4")
     parser.add_argument("--seed", type=int, default=20270102)
     args = parser.parse_args()

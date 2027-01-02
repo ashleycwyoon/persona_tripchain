@@ -19,8 +19,7 @@ R4_2, D1) and habitual travel (R4_3-R4_6), which restate the outcome. Missing
 answers are omitted, not filled.
 
 Reads processed_v2; writes <out>/{train,validation,test}/demographics_with_residence.jsonl,
-ground_truth_tripmode.jsonl (symlinks), sft/{student1_residence,student2_tripmode}/*.jsonl
-(the v2 SFT examples with the user demographics replaced) and manifest.json.
+ground_truth_tripmode.jsonl (symlinks) and manifest.json.
 """
 
 from __future__ import annotations
@@ -125,15 +124,6 @@ def main() -> None:
         link = args.out / split / "ground_truth_tripmode.jsonl"
         if not link.exists():
             link.symlink_to(args.v2_dir / split / "ground_truth_tripmode.jsonl")
-
-    for name in ("student1_residence", "student2_tripmode"):
-        for part in ("train", "validation"):
-            rows = read_rows(args.v2_dir / "sft" / name / f"{part}.jsonl")
-            for row in rows:
-                user = json.loads(row["messages"][0]["content"])
-                user["demographics"] = {**user["demographics"], **ctx[str(row["person_id"])]}
-                row["messages"][0]["content"] = json.dumps(user, ensure_ascii=False, separators=(",", ":"))
-            counts[f"sft/{name}/{part}"] = write_rows(args.out / "sft" / name / f"{part}.jsonl", rows)
 
     people = list(ctx.values())
     coverage = {key: round(sum(key in c for c in people) / len(people), 4) for key in ("household", "student", "work")}
