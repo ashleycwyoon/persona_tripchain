@@ -54,7 +54,7 @@ graphhopper:
   modes: [walk, bike, bus, subway, car]
   bike_walk_speedup: 3.0
   # travel time = intercept_min + slope x routed time, per routing mode, fitted to the KTDB
-  # survey travel times of 4,000 train people (scripts/calibrate_travel_time.py; median routed ->
+  # survey travel times of 1,000 train trips per mode, 840 by bicycle (scripts/calibrate_travel_time.py; median routed ->
   # calibrated / survey: car 4 -> 20 / 20 min, bus 22 -> 36 / 35, subway 37 -> 52 / 50,
   # bike 7 -> 17 / 20). Walk is left as routed (fitted slope 1.06).
   travel_time_calibration:

@@ -90,7 +90,9 @@ def semantic_mask(
     mapping: dict[str, Any],
     min_confidence: float,
 ) -> pd.Series:
-    """Rows of a dong's POI frame that can host `activity_type` (OSM tags or official building use)."""
+    """Rows of a dong's POI frame that can host `activity_type` (OSM tags or official building use).
+
+    When there is none, the rows with the category's official_use_fallback."""
     aliases = ACTIVITY_MAP.get(activity_type, ["other"])
     if aliases == ["other"]:
         return _not_empty(frame.get("name", pd.Series(None, index=frame.index))) | _not_empty(
@@ -107,6 +109,9 @@ def semantic_mask(
             values = frame.get(key, pd.Series("", index=frame.index)).fillna("").astype(str)
             result |= values.ne("") if "*" in allowed else values.isin([str(v) for v in allowed])
         for token in spec.get("official_use_contains") or []:
+            result |= official.str.contains(str(token), regex=False) & confidence.ge(min_confidence)
+    if not result.any():
+        for token in (token for alias in aliases for token in (mapping.get(alias) or {}).get("official_use_fallback") or []):
             result |= official.str.contains(str(token), regex=False) & confidence.ge(min_confidence)
     return result
 

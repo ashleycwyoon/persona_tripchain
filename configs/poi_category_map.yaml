@@ -53,6 +53,8 @@ medical:
     amenity: [hospital, clinic, doctors, pharmacy, dentist]
     healthcare: ["*"]
   official_use_contains: [의료시설, 병원]
+  # Only in a dong without any of the above: the class the Building Act puts 의원 (clinics) in.
+  official_use_fallback: [제1종근린생활시설]
 personal_business:
   osm:
     amenity: [bank, post_office, townhall, public_building]

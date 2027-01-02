@@ -89,7 +89,13 @@ def main() -> None:
             device_map="auto",
             dtype=torch.bfloat16,
         )
-        return PeftModel.from_pretrained(base, args.adapter, is_trainable=trainable)
+        model = PeftModel.from_pretrained(base, args.adapter, is_trainable=trainable)
+        # No dropout in GRPO: the reference has none, so dropout alone would move the ratio
+        # between the two. The SFT keeps the adapter's own rate.
+        for module in model.modules():
+            if isinstance(module, torch.nn.Dropout):
+                module.p = 0.0
+        return model
 
     policy = load(True)
     reference = load(False)

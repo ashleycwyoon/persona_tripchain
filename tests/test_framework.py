@@ -1431,3 +1431,15 @@ def test_the_trip_mode_gets_the_spread_of_the_location():
     row = lambda location, mode: {"rewards": {"components": {"location": location, "trip_mode": mode}}}
     groups = [("a", [row(0.0, 1.0), row(0.2, 0.0)]), ("b", [row(0.1, 0.0), row(0.3, 1.0)])]
     assert equal_mode_weight(groups, 1.0) == pytest.approx(0.2)
+
+
+def test_a_dong_without_a_medical_building_uses_the_class_of_clinics():
+    import pandas as pd
+
+    from tripchain.poi import semantic_mask
+
+    mapping = {"medical": {"osm": {"amenity": ["hospital"]}, "official_use_fallback": ["제1종근린생활시설"]}}
+    dong = lambda *rows: pd.DataFrame(rows, columns=["amenity", "official_main_use"]).assign(match_confidence=1.0)
+    shop, home, hospital = (None, "제1종근린생활시설"), (None, "공동주택"), ("hospital", "의료시설")
+    assert semantic_mask(dong(shop, home), "medical", mapping, 0.8).tolist() == [True, False]
+    assert semantic_mask(dong(shop, home, hospital), "medical", mapping, 0.8).tolist() == [False, False, True]
